@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Allan"
 #property link      "https://github.com/allanorabaasa-hash/scalper"
-#property version   "19.40"
+#property version   "19.41"
 #property description "Market structure only (no indicators), all on M1: break of structure / shift detection, live-tick"
 #property description "triggers confirmed by real tick flow when available. Modes: Slow (1 +/-1), Regular (2 +/-2), Beast (5, +5 / back to 5). R:R 1:3, partials at TP1/TP2."
 
@@ -251,8 +251,8 @@ void SetLot(const double v)
   }
 string TFName(const ENUM_TIMEFRAMES tf) { return StringSubstr(EnumToString(tf), 7); }
 bool   IsBtc()         { return StringFind(_Symbol, "BTC") >= 0; }
-int    ModeStart()     { return g_mode == BOTMODE_SLOW ? 1 : (g_mode == BOTMODE_REGULAR ? 2 : 5); }
-int    ModeStep()      { return ModeStart(); }
+int    ModeStart()     { return 1; }   // v19.41: one position at a time in every mode (no multiplying)
+int    ModeStep()      { return 0; }   // v19.41: the size never grows
 string ModeName()      { return g_mode == BOTMODE_SLOW ? "SLOW" : (g_mode == BOTMODE_REGULAR ? "REGULAR" : "BEAST"); }
 double TargetPct()     { return InpDailyTargetPct; }
 // This bot's result today (closed + open trades only). Equity minus balance would also count deposits and top-ups.
@@ -891,7 +891,7 @@ void CheckBatchEnd()
 int TierFor(const int i, const int n)
   {
    if(n == 1)
-      return 2;
+      return 3;                                    // one position: its server target is TP3 (3R)
    if(n == 2)
       return i == 0 ? 1 : 3;
    int k1 = (int)MathRound(n * 0.4), k2 = (int)MathRound(n * 0.4);
@@ -905,6 +905,10 @@ double TierR(const int tier) { return tier == 1 ? InpTP1R : (tier == 2 ? InpTP2R
 // Opens the batch: all positions share the structure stop; targets are staggered TP1 / TP2 / TP3.
 bool OpenBatch(const int dir, const double stopPrice, const string why)
   {
+   // v19.41: one position at a time. Nothing new while a position of this EA is open; after it closes,
+   // a counter or continuation setup can be taken, but only one position each time.
+   if(g_batchOpen || CountOurs() > 0)
+      return false;
    MqlTick tk;
    if(!SymbolInfoTick(_Symbol, tk))
       return false;
@@ -934,7 +938,7 @@ bool OpenBatch(const int dir, const double stopPrice, const string why)
    double tpPrice = entry + dir * REWARD_R * dist;
 
    // batch size, trimmed so the whole batch never risks more than InpMaxBatchRiskPct of the balance
-   int n = MathMin(g_batchSize, InpBatchMax);
+   int n = 1;                                       // v19.41: always one position
    double ts = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
    double tv = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
    double riskPerPos = (ts > 0) ? dist / ts * tv * g_lot : 0;

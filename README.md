@@ -178,3 +178,14 @@ scripts/                           install, add-account, start/stop MT5, auto-st
   copies, internet) before it starts any terminal.
 - **Not done:** commission is not added to the breakeven stop (spread only); no automated Strategy
   Tester run; the journal row does not yet carry the batch id (the position ticket is the trade id).
+
+## v19.41: one position at a time
+
+- Every entry is a single position. Modes Slow / Regular / Beast no longer change the size
+  (the panel still shows them, but they have no effect on size).
+- Nothing new is opened while a position of this EA is open. After it closes, the next setup can
+  be a counter trade (opposite direction) or a continuation (same direction), one position each time.
+- A single position's server take profit is TP3 (3R), with the same stop stages: breakeven, stop
+  to TP1, stop to TP2.
+- The partial split into TP1/TP2/TP3 tranches is gone with the batches, so partial profit-taking
+  now happens only through the stop moves.
