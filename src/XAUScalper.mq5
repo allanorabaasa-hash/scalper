@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Allan"
 #property link      "https://github.com/allanorabaasa-hash/scalper"
-#property version   "19.32"
+#property version   "19.33"
 #property description "Market structure only (no indicators), all on M1: break of structure / shift detection, live-tick"
 #property description "triggers confirmed by real tick flow when available. Modes: Slow (1 +/-1), Regular (2 +/-2), Beast (5, +5 / back to 5). R:R 1:3, partials at TP1/TP2."
 
@@ -254,7 +254,8 @@ int    ModeStep()      { return ModeStart(); }
 string ModeName()      { return g_mode == BOTMODE_SLOW ? "SLOW" : (g_mode == BOTMODE_REGULAR ? "REGULAR" : "BEAST"); }
 double TargetPct()     { return g_mode == BOTMODE_SLOW ? InpTargetSlow : (g_mode == BOTMODE_REGULAR ? InpTargetRegular : InpTargetBeast); }
 // This bot's result today (closed + open trades only). Equity minus balance would also count deposits and top-ups.
-double DayResult()     { return g_risk.DayPL(); }
+// This bot's result today, all charts and symbols (closed + open trades; deposits excluded).
+double DayResult()     { return g_risk.BotDayPL(); }
 double TargetMoney()   { return g_risk.DayStartBalance() * TargetPct() / 100.0; }
 bool   TargetReached() { return TargetPct() > 0 && g_risk.DayStartBalance() > 0 && DayResult() >= TargetMoney(); }
 // Bitcoin swings are about twice as wide as gold's in % terms

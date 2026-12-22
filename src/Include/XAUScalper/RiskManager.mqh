@@ -59,7 +59,9 @@ private:
    string            m_key;
    datetime          m_day;               // start of the current broker trading day
    double            m_dayStartBalance;
-   double            m_accountDayNet;   // all deals on the account today: profit + commission + swap + fee
+   double            m_accountDayNet;
+   double            m_botDayNet;       // this bot (magic) deals today, all symbols: profit + commission + swap + fee
+   double            m_botFloatingAll;  // this bot (magic) open positions, all symbols
    int               m_lock;
    string            m_lockNote;
 
@@ -85,7 +87,7 @@ private:
    void              SetLock(const int lock, const string note);
 
 public:
-                     CRiskManager() { m_day = 0; m_dayStartBalance = 0; m_accountDayNet = 0; m_lock = LOCK_NONE; }
+                     CRiskManager() { m_day = 0; m_dayStartBalance = 0; m_accountDayNet = 0; m_botDayNet = 0; m_botFloatingAll = 0; m_lock = LOCK_NONE; }
    bool              Init(const string symbol, const RiskConfig &cfg);
    bool              Update();
    void              TriggerEmergency(const string note);
@@ -97,6 +99,7 @@ public:
    ENUM_EMERGENCY_POLICY EmergencyPolicy() const { return m_cfg.emergencyPolicy; }
    double            DayStartBalance()  const { return m_dayStartBalance; }
    double            AccountDayNet()   const { return m_accountDayNet; }
+   double            BotDayPL()        const { return m_botDayNet + m_botFloatingAll; }
    double            Realized()        const { return m_realized; }
    double            Floating()        const { return m_floating; }
    double            DayPL()           const { return m_realized + m_floating; }
@@ -187,10 +190,13 @@ void CRiskManager::ScanPositions()
   {
    m_openPositions = 0;
    m_floating      = 0.0;
+   m_botFloatingAll = 0.0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       if(PositionGetTicket(i) == 0)
          continue;
+      if(PositionGetInteger(POSITION_MAGIC) == m_cfg.magic)
+         m_botFloatingAll += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
       if(PositionGetString(POSITION_SYMBOL) != m_symbol || PositionGetInteger(POSITION_MAGIC) != m_cfg.magic)
          continue;
       m_openPositions++;
@@ -209,6 +215,7 @@ void CRiskManager::ScanHistory()
    m_consecLosses = 0;  m_grossWin = 0;  m_grossLoss = 0;
    m_lastEntry = 0;  m_lastLossClose = 0;
    m_accountDayNet = 0;
+   m_botDayNet = 0;
 
    if(!HistorySelect(m_day, Now() + 86400))
       return;
@@ -227,8 +234,11 @@ void CRiskManager::ScanHistory()
       if(d == 0)
          continue;
       // every balance-changing deal on the account today (trades, deposits, withdrawals, credits)
-      m_accountDayNet += HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_COMMISSION)
-                         + HistoryDealGetDouble(d, DEAL_SWAP) + HistoryDealGetDouble(d, DEAL_FEE);
+      double dealNet = HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_COMMISSION)
+                       + HistoryDealGetDouble(d, DEAL_SWAP) + HistoryDealGetDouble(d, DEAL_FEE);
+      m_accountDayNet += dealNet;
+      if(HistoryDealGetInteger(d, DEAL_MAGIC) == m_cfg.magic)
+         m_botDayNet += dealNet;
       if(HistoryDealGetString(d, DEAL_SYMBOL) != m_symbol)
          continue;
       long entry = HistoryDealGetInteger(d, DEAL_ENTRY);
