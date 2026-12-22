@@ -1,0 +1,8 @@
+[package]
+name = "scalper-core"
+version = "0.1.0"
+edition = "2021"
+description = "Trading math for the XAUScalper EA: daily target, R levels, breakeven and stop-stage rules. Mirrors the MQL5 logic; no external dependencies."
+license = "UNLICENSED"
+
+[dependencies]

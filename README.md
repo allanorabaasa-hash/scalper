@@ -64,8 +64,10 @@ sent at once so they fill within about a second. Input **Mode**:
 | Regular | 2 positions | +2 | -2 (never below 2) |
 | **Beast** | 5 positions | +5 | back to 5 |
 
-**Daily target per mode:** Slow **5%**, Regular **7%**, Beast **10%** of the account's *balance*
-at the start of the broker's day. The day's result is this bot's realised plus open profit across
+**Daily target (v19.40): 10% for every mode**, input *Daily target %* (`InpDailyTargetPct`). The base
+is the account's *balance* at the start of the broker's day (exact: balance minus all of that
+day's account deals, so deposits do not change it). The per-mode inputs `InpTargetSlow`,
+`InpTargetRegular`, `InpTargetBeast` are no longer used. The day's result is this bot's realised plus open profit across
 all its charts and symbols (deposits and top-ups don't count). Once reached, no new batches until
 the next day; a batch that is open keeps its stops and partials. Inputs, 0 = off. The panel's
 DAY P/L tile shows the result against the target (e.g. `+8.20 / +15.00`).
@@ -92,8 +94,10 @@ distance between the fill price and the stop.
 when it is opened: about **40% at TP1 (0.7R)**, **40% at TP2 (2R)**, the rest at **TP3 (3R)**
 (1 position: TP2; 2: TP1 + TP3; 5: 2 / 2 / 1; 10: 4 / 4 / 2). These close on the broker's
 server, so profits are taken even when the power, the PC, MT5 or the internet is off.
-While MT5 is online the bot also protects what is left: at TP1 every remaining stop moves to
-the entry; at TP2 to TP1. A touch missed while offline is caught up on reconnect (best price
+While MT5 is online the bot also protects what is left, in this order (v19.40): at the
+breakeven trigger (input *Breakeven at R*, 0.5R) every stop moves to the entry plus the spread;
+at TP1 every remaining stop moves to TP1; at TP2 to TP2. Stops only ever move in the trade's
+favour, and a rejected move is retried after 5 seconds. A touch missed while offline is caught up on reconnect (best price
 since entry); if price is already back past that level, the rest is closed at market.
 
 Batch of 5, result in R per position: straight to TP3 **+8.4R**; reaches TP2 then back to the
@@ -164,3 +168,13 @@ tools/presets/structure_*.set      Strategy Tester presets (gold, btc)
 docs/VALIDATION.md                 test results log
 scripts/                           install, add-account, start/stop MT5, auto-start
 ```
+
+## v19.40 upgrade notes
+
+- **Rust:** `rust/scalper-core` holds the trading math (daily target, R levels, breakeven, stop
+  stages, monotonic stop rule) with 11 tests (`cd rust/scalper-core && cargo test`). The EA does
+  not call it yet: there is no Rust to MT5 bridge. Until one is built, the live bot runs on the MQL5 code.
+- **Startup:** `scripts/autostart.sh` logs a preflight line each start (MT5 folder, compiled EA
+  copies, internet) before it starts any terminal.
+- **Not done:** commission is not added to the breakeven stop (spread only); no automated Strategy
+  Tester run; the journal row does not yet carry the batch id (the position ticket is the trade id).

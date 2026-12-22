@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Allan"
 #property link      "https://github.com/allanorabaasa-hash/scalper"
-#property version   "19.33"
+#property version   "19.40"
 #property description "Market structure only (no indicators), all on M1: break of structure / shift detection, live-tick"
 #property description "triggers confirmed by real tick flow when available. Modes: Slow (1 +/-1), Regular (2 +/-2), Beast (5, +5 / back to 5). R:R 1:3, partials at TP1/TP2."
 
@@ -38,6 +38,7 @@ input double          InpStopBufferCandles  = 0.5;           // Stop this many a
 input int             InpRangeLookback      = 60;            // No buys within one average candle of the highest high of this many candles (sells mirrored)
 input double          InpTP1R               = 0.7;           // TP1 at this many times the stop distance
 input double          InpTP2R               = 2.0;           // TP2 at this many times the stop distance (TP3 = 3x)
+input double          InpBreakevenR         = 0.5;           // Breakeven: once price reaches this many R, stops move to entry + spread
 input bool            InpSmartExit          = true;          // Smart exit: target split in 3 parts (L1, L2, TP), see README
 input double          InpMinStopPct         = 0.03;          // Skip if the stop is closer than this % of price (gold ~$1.2)
 input double          InpMaxStopPct         = 0.40;          // Gold: skip if the stop is further than this % of price (~$16)
@@ -53,9 +54,10 @@ input group "Batches"
 input ENUM_BOT_MODE   InpMode               = BOTMODE_AUTO;     // Mode: Slow / Regular / Beast (also switchable on the panel)
 input double          InpLot                = 0.01;          // Lot size per position (also changeable on the panel)
 input int             InpBatchMax           = 20;            // Never more than this many positions in one batch
-input double          InpTargetSlow         = 5;             // Daily target, Slow mode: stop new batches at +this % of the day's start (0 = off)
-input double          InpTargetRegular      = 7;             // Daily target, Regular mode (%)
-input double          InpTargetBeast        = 10;            // Daily target, Beast mode (%)
+input double          InpDailyTargetPct     = 10;            // Daily target for EVERY mode: stop new batches at +this % of the day's starting balance (0 = off)
+input double          InpTargetSlow         = 5;             // (not used since v19.40: the daily target is InpDailyTargetPct for every mode)
+input double          InpTargetRegular      = 7;             // (not used since v19.40)
+input double          InpTargetBeast        = 10;            // (not used since v19.40)
 input double          InpMaxBatchRiskPct    = 15;            // Batch stop-loss risk at most this % of balance (fewer positions if needed; 0 = off)
 
 input group "News (MT5 economic calendar, live only)"
@@ -132,8 +134,8 @@ double         g_batchDist = 0, g_batchRiskPos = 0;
 string         g_batchWhy = "";
 #define BATCH_GRACE_SEC 15
 double         g_batchRisk = 0;                 // money lost if the whole batch hits its stop
-int            g_smStage = 0;                   // smart exit: 0 before L2, 1 L2 touched (stops at entry),
-                                                //   2 half closed at L1, 3 half of the rest closed at L2
+int            g_smStage = 0;                   // smart exit: 0 initial stop, 1 breakeven set (entry + spread),
+                                                //   2 TP1 reached (stops at TP1), 3 TP2 reached (stops at TP2)
 double         g_smEntry = 0;                   // the batch's average entry price                      // fills of an async batch may take a few seconds
 
 // news state
@@ -252,7 +254,7 @@ bool   IsBtc()         { return StringFind(_Symbol, "BTC") >= 0; }
 int    ModeStart()     { return g_mode == BOTMODE_SLOW ? 1 : (g_mode == BOTMODE_REGULAR ? 2 : 5); }
 int    ModeStep()      { return ModeStart(); }
 string ModeName()      { return g_mode == BOTMODE_SLOW ? "SLOW" : (g_mode == BOTMODE_REGULAR ? "REGULAR" : "BEAST"); }
-double TargetPct()     { return g_mode == BOTMODE_SLOW ? InpTargetSlow : (g_mode == BOTMODE_REGULAR ? InpTargetRegular : InpTargetBeast); }
+double TargetPct()     { return InpDailyTargetPct; }
 // This bot's result today (closed + open trades only). Equity minus balance would also count deposits and top-ups.
 // This bot's result today, all charts and symbols (closed + open trades; deposits excluded).
 double DayResult()     { return g_risk.BotDayPL(); }
@@ -1009,11 +1011,44 @@ void FixBatchStops()
 // Partial profits. Each position carries its own take profit ON THE SERVER: about 40% of the
 // batch at TP1 (0.7R), 40% at TP2 (2R), the rest at TP3 (3R): they close there even if MT5 is off.
 // While MT5 is online the EA also protects what is left:
-//   stage 0  TP1 touched -> every remaining stop moves to its entry (breakeven)             -> 1
-//   stage 1  TP2 touched -> every remaining stop moves to TP1                               -> 3
+//   stage 0  price reaches InpBreakevenR x R -> every stop moves to entry + spread          -> 1
+//   stage 1  TP1 touched -> every remaining stop moves to TP1                               -> 2
+//   stage 2  TP2 touched -> every remaining stop moves to TP2 (TP3 remains the target)       -> 3
+// Stops only ever move in the trade's favour, and a rejected move is retried after 5 s.
 // Touches are judged on the best price since the batch opened (M1 candles + live ticks), so a
 // spike missed while offline still counts; if price is already back past the new stop level,
 // the remaining positions are closed at market.
+// A stop may only move in the trade's favour: never backwards, never a no-op resend
+bool StopImproves(const int dir, const double want, const double cur)
+  {
+   if(cur <= 0)
+      return true;
+   double tick = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
+   return dir > 0 ? (want > cur + tick) : (want < cur - tick);
+  }
+
+// Moves every stop of the batch to 'sl' where that is an improvement. Returns true only when
+// the broker accepted every move (or none was needed). A rejected move is retried after 5 s.
+bool MoveBatchStops(const ulong &tk[], const int n, const int dir, const double sl, string &err)
+  {
+   static datetime retryAt = 0;
+   if(TimeCurrent() < retryAt)
+      return false;
+   bool all = true;
+   for(int i = 0; i < n; i++)
+     {
+      if(!PositionSelectByTicket(tk[i]))
+         continue;
+      if(!StopImproves(dir, sl, PositionGetDouble(POSITION_SL)))
+         continue;
+      if(!g_exec.MoveStop(tk[i], sl, err))
+         all = false;
+     }
+   if(!all)
+      retryAt = TimeCurrent() + 5;
+   return all;
+  }
+
 void ManageSmartExit()
   {
    if(!InpSmartExit || !g_batchOpen)
@@ -1075,49 +1110,86 @@ void ManageSmartExit()
          best = MathMin(best, hl[ArrayMinimum(hl)] + (q.ask - q.bid));
      }
 
-   // stage 0 -> 1: TP1 touched, stops to entry. If the touch was missed and price is already
-   // back at or below the entry, the breakeven stop cannot be placed: close at market instead.
-   if(g_smStage == 0 && dir * (best - TP1) >= 0)
+   double BE      = g_smEntry + dir * InpBreakevenR * risk;   // breakeven trigger
+   double BEStop  = g_smEntry + dir * (q.ask - q.bid);               // entry plus the spread cost
+   string err2;
+
+   // stage 0 -> 1: breakeven. Price reached the trigger: every stop goes to entry + spread.
+   // If price is already back at or past that stop, it cannot be placed: close at market instead.
+   if(g_smStage < 1 && dir * (best - BE) >= 0)
      {
-      int moved = 0;
-      for(int i = 0; i < n; i++)
-         if(PositionSelectByTicket(tk[i]))
-           {
-            double open = PositionGetDouble(POSITION_PRICE_OPEN);
-            if(dir * (px - open) > 0 && g_exec.MoveStop(tk[i], open, err))
-               moved++;
-            else if(PositionSelectByTicket(tk[i]) && dir * (open - PositionGetDouble(POSITION_SL)) > 0)
+      if(dir * (px - BEStop) <= 0)
+        {
+         for(int i = 0; i < n; i++)
+            if(PositionSelectByTicket(tk[i]))
               {
-               NoteCloseReason(tk[i], "TP1 touched, breakeven missed");
-               if(!g_exec.CloseAsync(tk[i], err))
-                  Print(err);
+               NoteCloseReason(tk[i], "breakeven trigger touched, breakeven missed");
+               if(!g_exec.CloseAsync(tk[i], err2))
+                  Print(err2);
               }
-           }
-      g_smStage = 1;
-      SaveBatch();
-      Msg(moved == n ? "TP1 reached: all stops moved to entry (breakeven)"
-                     : "TP1 was touched while offline: breakeven missed, closed at market", moved == n ? CLR_GREEN : CLR_AMBER);
+         g_smStage = 1;
+         SaveBatch();
+         Msg("Breakeven missed while offline: remaining positions closed at market", CLR_AMBER);
+         return;
+        }
+      if(MoveBatchStops(tk, n, dir, BEStop, err2))
+        {
+         g_smStage = 1;
+         SaveBatch();
+         Msg("Breakeven: all stops moved to entry + spread", CLR_GREEN);
+        }
       return;
      }
-   // TP2 reached: the TP1 / TP2 positions have closed on the server; the rest's stop moves to TP1
-   if(g_smStage == 1 && dir * (best - TP2) >= 0)
+
+   // stage 1 -> 2: TP1 reached. Stops of the remaining positions go to TP1.
+   if(g_smStage == 1 && dir * (best - TP1) >= 0)
      {
-      int moved = 0;
-      for(int i = 0; i < n; i++)
-         if(dir * (px - TP1) > 0)
-           {
-            if(g_exec.MoveStop(tk[i], TP1, err))
-               moved++;
-           }
-         else
-           {                                          // TP2 touch missed, price already back below TP1
-            NoteCloseReason(tk[i], "TP2 touched, back below TP1");
-            if(!g_exec.CloseAsync(tk[i], err))
-               Print(err);
-           }
-      g_smStage = 3;
-      SaveBatch();
-      Msg(StringFormat("TP2 reached: stop of the last %d position(s) moved to TP1", n), CLR_GREEN);
+      if(dir * (px - TP1) <= 0)
+        {
+         for(int i = 0; i < n; i++)
+            if(PositionSelectByTicket(tk[i]))
+              {
+               NoteCloseReason(tk[i], "TP1 touched, back below TP1");
+               if(!g_exec.CloseAsync(tk[i], err2))
+                  Print(err2);
+              }
+         g_smStage = 2;
+         SaveBatch();
+         Msg("TP1 touched while offline: price already back below TP1, remaining positions closed", CLR_AMBER);
+         return;
+        }
+      if(MoveBatchStops(tk, n, dir, TP1, err2))
+        {
+         g_smStage = 2;
+         SaveBatch();
+         Msg("TP1 reached: stops of the remaining positions moved to TP1", CLR_GREEN);
+        }
+      return;
+     }
+
+   // stage 2 -> 3: TP2 reached. Stops of the remaining positions go to TP2 (TP3 stays the target).
+   if(g_smStage == 2 && dir * (best - TP2) >= 0)
+     {
+      if(dir * (px - TP2) <= 0)
+        {
+         for(int i = 0; i < n; i++)
+            if(PositionSelectByTicket(tk[i]))
+              {
+               NoteCloseReason(tk[i], "TP2 touched, back below TP2");
+               if(!g_exec.CloseAsync(tk[i], err2))
+                  Print(err2);
+              }
+         g_smStage = 3;
+         SaveBatch();
+         Msg("TP2 touched while offline: price already back below TP2, remaining positions closed", CLR_AMBER);
+         return;
+        }
+      if(MoveBatchStops(tk, n, dir, TP2, err2))
+        {
+         g_smStage = 3;
+         SaveBatch();
+         Msg(StringFormat("TP2 reached: stops of the last %d position(s) moved to TP2", n), CLR_GREEN);
+        }
       return;
      }
   }
@@ -1809,13 +1881,14 @@ string SmartExitText()
    double risk = MathAbs(g_smEntry - g_batchSL);
    int    dir  = (g_batchSL < g_smEntry) ? 1 : -1;
    double L1 = g_smEntry + dir * InpTP1R * risk, L2 = g_smEntry + dir * InpTP2R * risk;
+   double BE = g_smEntry + dir * InpBreakevenR * risk;
    string lv = "TP1 " + DoubleToString(L1, 2) + "  TP2 " + DoubleToString(L2, 2) + ": ";
    switch(g_smStage)
      {
-      case 0: return lv + "TP1 / TP2 / TP3 on the server; at TP1 stops go to entry";
-      case 1: return lv + "stops at entry; next: TP2 (stops to TP1)";
-      case 2: return lv + "stops at entry; next: TP2 (stops to TP1)";
-      case 3: return lv + "stops at TP1; last ones target TP3";
+      case 0: return lv + "breakeven at " + DoubleToString(BE, 2) + "; then stops to TP1, then TP2";
+      case 1: return lv + "stops at entry + spread; next: TP1 (stops to TP1)";
+      case 2: return lv + "stops at TP1; next: TP2 (stops to TP2)";
+      case 3: return lv + "stops at TP2; last ones target TP3";
      }
    return lv + "closing";
   }
