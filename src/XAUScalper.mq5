@@ -6,7 +6,7 @@
 #property link      "https://github.com/allanorabaasa-hash/scalper"
 #property version   "19.41"
 #property description "Market structure only (no indicators), all on M1: break of structure / shift detection, live-tick"
-#property description "triggers confirmed by real tick flow when available. Modes: Slow (1 +/-1), Regular (2 +/-2), Beast (5, +5 / back to 5). R:R 1:3, partials at TP1/TP2."
+#property description "triggers confirmed by real tick flow when available. One position at a time; counter or continuation after it closes. R:R 1:3, breakeven then stops at TP1/TP2."
 
 #include <XAUScalper\RiskManager.mqh>
 #include <XAUScalper\Execution.mqh>
@@ -17,9 +17,9 @@
 //==================================================================
 enum ENUM_BOT_MODE
   {
-   BOTMODE_SLOW    = 0,   // Slow: 1 position, +1 after a win, -1 after a loss
-   BOTMODE_REGULAR = 1,   // Regular: 2 positions, +2 after a win, -2 after a loss
-   BOTMODE_BEAST   = 2,   // Beast: 5 positions, +5 after a win, back to 5 after a loss
+   BOTMODE_SLOW    = 0,   // Slow: one position (v19.41: all modes are one position)
+   BOTMODE_REGULAR = 1,   // Regular: one position (v19.41)
+   BOTMODE_BEAST   = 2,   // Beast: one position (v19.41)
    BOTMODE_AUTO    = 3    // Auto: every symbol starts in Slow
   };
 
