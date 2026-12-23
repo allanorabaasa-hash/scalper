@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Allan"
 #property link      "https://github.com/allanorabaasa-hash/scalper"
-#property version   "19.42"
+#property version   "19.43"
 #property description "Market structure only (no indicators), all on M1: break of structure / shift detection, live-tick"
 #property description "triggers confirmed by real tick flow when available. One position at a time; counter or continuation after it closes. R:R 1:3, breakeven then stops at TP1/TP2."
 
@@ -856,12 +856,29 @@ void CheckTradeEnd()
        verdict == "win" ? CLR_GREEN : (verdict == "loss" ? CLR_RED : CLR_MUTED));
   }
 
+// Cross-chart lock: MT5 global variables are shared by every chart of the terminal, so two charts
+// running this EA on the same symbol cannot both send an order on the same tick.
+string LockKey() { return "XSLOCK_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(InpMagic) + "_" + _Symbol; }
+
+// true when an order of this EA is pending on this symbol, or another chart sent one in the last 60 s
+bool OrderBusy()
+  {
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      ulong t = OrderGetTicket(i);
+      if(t != 0 && OrderGetString(ORDER_SYMBOL) == _Symbol && OrderGetInteger(ORDER_MAGIC) == InpMagic)
+         return true;
+     }
+   string key = LockKey();
+   return GlobalVariableCheck(key) && TimeCurrent() - (datetime)(long)GlobalVariableGet(key) < 60;
+  }
+
 // Opens one trade: a single position with the structure stop and the 3R target on the server.
 // Nothing new while a position of this EA is open (see Engine). Counter and continuation setups
 // are allowed once it has closed.
 bool OpenTrade(const int dir, const double stopPrice, const string why)
   {
-   if(g_tradeOpen || CountOurs() > 0)
+   if(g_tradeOpen || CountOurs() > 0 || OrderBusy())
       return false;
    MqlTick tk;
    if(!SymbolInfoTick(_Symbol, tk))
@@ -901,8 +918,10 @@ bool OpenTrade(const int dir, const double stopPrice, const string why)
    g_tradeRisk = riskPerPos;
    string err;
    string comment = InpTradeComment + " #" + IntegerToString(g_tradeId);
+   GlobalVariableSet(LockKey(), (double)TimeCurrent());        // the other charts see this at once
    if(!g_exec.OpenAsync(dir, g_lot, stopPrice, tpPrice, comment, err))
      {
+      GlobalVariableDel(LockKey());
       Msg("Order failed: " + err, CLR_RED);
       g_tradeId--;
       return false;
