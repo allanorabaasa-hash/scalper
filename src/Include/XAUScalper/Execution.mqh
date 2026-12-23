@@ -148,7 +148,7 @@ public:
      }
 
    // Market order sent WITHOUT waiting for the broker's answer (asynchronous), with exact SL/TP
-   // prices. Used to fire a whole batch in one go; fills arrive in OnTradeTransaction.
+   // prices. Used to fire an order without waiting; fills arrive in OnTradeTransaction.
    bool              OpenAsync(const int dir, const double lots, const double sl, const double tp,
                                const string comment, string &err)
      {

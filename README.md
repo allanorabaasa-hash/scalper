@@ -18,8 +18,9 @@ change the structure: they are what the bot trades. DOWN is mirrored.
 
 **Entries: pullbacks only, never chasing a break.**
 1. A break of structure (or a shift) sets the side; the move after it is the impulse.
-2. After a batch closes, only a break that happens **after** that close can be traded: no
-   re-entry on the same move, the bot waits for a clear new setup.
+2. After a trade closes, only a break that happens **after** that close can be traded: no
+   re-entry on the same move, the bot waits for a clear new setup. Counter and continuation
+   setups are both allowed.
 3. It waits for the **pullback**: price gives back at least **38%** of the impulse (measured from
    the swing that held before the break to the impulse's extreme) without breaking that swing.
 4. It waits for the **turn**: a closed candle in the trend's direction that closes beyond the
@@ -55,64 +56,49 @@ moves to entry (breakeven). Trades are skipped when the stop is closer than 0.03
 wider than 0.40% (gold) / 0.80% (bitcoin), or when the spread is more than 25% of the stop.
 On M1, gold stops are typically $1.5-4 (0.01 lot: $1.5-4 per position).
 
-**Modes and batches.** Each entry opens a batch of positions with the same stop and target, all
-sent at once so they fill within about a second. Input **Mode**:
-
-| Mode | First batch | After a winning batch | After a losing batch |
-|---|---|---|---|
-| Slow | 1 position | +1 | -1 (never below 1) |
-| Regular | 2 positions | +2 | -2 (never below 2) |
-| **Beast** | 5 positions | +5 | back to 5 |
+**One trade at a time (v19.42).** Each entry opens a single position: 1 x the lot size, with the
+structure stop and a 3R target on the broker's server. Nothing new opens while a position of this
+EA is open. Once it closes, the next setup can be a counter or continuation trade. The old batches
+(several positions per entry, Slow / Regular / Beast sizes) are gone.
 
 **Daily target (v19.40): 10% for every mode**, input *Daily target %* (`InpDailyTargetPct`). The base
 is the account's *balance* at the start of the broker's day (exact: balance minus all of that
 day's account deals, so deposits do not change it). The per-mode inputs `InpTargetSlow`,
 `InpTargetRegular`, `InpTargetBeast` are no longer used. The day's result is this bot's realised plus open profit across
-all its charts and symbols (deposits and top-ups don't count). Once reached, no new batches until
-the next day; a batch that is open keeps its stops and partials. Inputs, 0 = off. The panel's
+all its charts and symbols (deposits and top-ups don't count). Once reached, no new trades until
+the next day; an open trade keeps its stops. Inputs, 0 = off. The panel's
 DAY P/L tile shows the result against the target (e.g. `+8.20 / +15.00`).
 
-Default mode (input *Mode* = Auto): **every symbol starts in Slow**, gold and bitcoin alike. The
-panel buttons still switch it. A mode chosen on the panel is remembered per chart, so a chart
-that was switched to Beast keeps Beast until you click SLOW.
+The mode buttons are labels only since v19.42: they no longer change the size.
 
-A batch that ends at about zero (breakeven exits, spread: within 20% of the batch's risk) is
-neither a win nor a loss: the size stays the same, it never increases on a 0 result. Max 20
-positions per batch; a batch never risks more than 15% of the balance at its stop (fewer
-positions if needed). **Lot size** is an input (*Lot size per position*, default 0.01).
-Changing the mode starts again from that mode's first size.
+A trade that ends at about zero (breakeven exits, spread: within 20% of its risk) is neither a win nor a loss.
+**Lot size** is an input (*Lot size per position*, default 0.01).
 
 **Switch while running, on the panel:** the **SLOW / REGULAR / BEAST** buttons (the active one
 is blue) and the **LOT** box with - / + (or type a lot and press Enter). Changes apply from the
-next batch, are remembered across restarts, and are per chart and per account. A value changed
+next trade, are remembered across restarts, and are per chart and per account. A value changed
 later in the EA's Inputs dialog takes over from the panel's.
 
 **Risk : reward is strictly 1 : 3.** After each fill the target is set to exactly 3 x the real
 distance between the fill price and the stop.
 
-**Partial profits, on the broker's server.** Each position of a batch gets its own take profit
-when it is opened: about **40% at TP1 (0.7R)**, **40% at TP2 (2R)**, the rest at **TP3 (3R)**
-(1 position: TP2; 2: TP1 + TP3; 5: 2 / 2 / 1; 10: 4 / 4 / 2). These close on the broker's
-server, so profits are taken even when the power, the PC, MT5 or the internet is off.
-While MT5 is online the bot also protects what is left, in this order (v19.40): at the
-breakeven trigger (input *Breakeven at R*, 0.5R) every stop moves to the entry plus the spread;
-at TP1 every remaining stop moves to TP1; at TP2 to TP2. Stops only ever move in the trade's
-favour, and a rejected move is retried after 5 seconds. A touch missed while offline is caught up on reconnect (best price
-since entry); if price is already back past that level, the rest is closed at market.
-
-Batch of 5, result in R per position: straight to TP3 **+8.4R**; reaches TP2 then back to the
-stop with MT5 offline **+4.4R** (online: +6.1R); reaches only TP1 then back to the stop offline
-**-1.6R** (online, at breakeven: +1.4R); never reaches TP1 **-5R**.
+**Stops and targets.** The position's take profit is TP3 (3R) on the broker's server, so it is
+taken even when the power, the PC, MT5 or the internet is off. While MT5 is online the bot also
+protects the trade, in this order: at the breakeven trigger (input *Breakeven at R*, 0.5R) the
+stop moves to the entry plus the spread; at TP1 (0.7R) it moves to TP1; at TP2 (2R) it moves to
+TP2. Stops only ever move in the trade's favour, and a rejected move is retried after 5 seconds.
+A touch missed while offline is caught up on reconnect (best price since entry); if price is
+already back past that level, the position is closed at market.
 
 **News (high-impact USD, MT5 calendar).**
 - 15 min before a release: no new entries; positions in profit move their stop to breakeven.
 - After the release (30 min): the range of the 15 minutes before it is the box; the first M1
-  close outside the box opens a batch in that direction, stop at the other side of the box.
+  close outside the box opens a trade in that direction, stop at the other side of the box.
 - The calendar works only live, not in the Strategy Tester.
 
 **Gold or bitcoin.** The same bot works on both: attach it to an XAUUSDm chart, a BTCUSDm chart,
 or both. All distances are in % of price or come from the chart's own swings, so nothing needs
-converting. Each chart has its own batch size and its own STOP; both share the account's
+converting. Each chart has its own STOP; both share the account's
 margin. 0.01 lot of gold = $1 per $1 move; 0.01 lot of bitcoin = $0.01 per $1 move (a $300
 BTC stop costs $3 per position). Bitcoin also trades at weekends.
 
@@ -153,15 +139,15 @@ BTCUSDm, preset `structure_btc.set`. Results go in `docs/VALIDATION.md`.
 
 ## Panel
 
-START, STOP (no new batches; open positions keep their SL / TP), CLOSE ALL, EMERGENCY, the mode
-buttons and the lot box. Shows
-balance, equity, day and open P/L, next batch size, next high-impact news, the M1 structure
-(and when it last broke or shifted), the armed level, the real-tick reading, the last batch result, positions with SL / TP, and why it is waiting.
+START, STOP (no new trades; the open position keeps its SL / TP), CLOSE ALL, EMERGENCY, the mode
+label buttons and the lot box. Shows balance, equity, day and open P/L, the next trade size, next
+high-impact news, the M1 structure (and when it last broke or shifted), the armed level, the
+real-tick reading, the last trade result, the open position with SL / TP, and why it is waiting.
 
 ## Layout
 
 ```
-src/XAUScalper.mq5                 EA: structure, batches, news, panel, journal hooks
+src/XAUScalper.mq5                 EA: structure, one trade at a time, news, panel, journal hooks
 src/Include/XAUScalper/*.mqh       risk manager (day stats, emergency), execution, journal
 tools/analyze_trades.py            report from the EA journal (+ tests)
 tools/presets/structure_*.set      Strategy Tester presets (gold, btc)
@@ -177,7 +163,7 @@ scripts/                           install, add-account, start/stop MT5, auto-st
 - **Startup:** `scripts/autostart.sh` logs a preflight line each start (MT5 folder, compiled EA
   copies, internet) before it starts any terminal.
 - **Not done:** commission is not added to the breakeven stop (spread only); no automated Strategy
-  Tester run; the journal row does not yet carry the batch id (the position ticket is the trade id).
+  Tester run; the journal row carries the trade number and the position ticket.
 
 ## v19.41: one position at a time
 

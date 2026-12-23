@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Allan"
 #property link      "https://github.com/allanorabaasa-hash/scalper"
-#property version   "19.41"
+#property version   "19.42"
 #property description "Market structure only (no indicators), all on M1: break of structure / shift detection, live-tick"
 #property description "triggers confirmed by real tick flow when available. One position at a time; counter or continuation after it closes. R:R 1:3, breakeven then stops at TP1/TP2."
 
@@ -50,15 +50,13 @@ input bool            InpTickConfirm        = true;          // Enter only when 
 input int             InpTickWindowSec      = 15;            // Look at the ticks of the last N seconds
 input double          InpTickMinRatio       = 60;            // At least this % of price-changing ticks in the trade's direction
 
-input group "Batches"
+input group "Trade"
 input ENUM_BOT_MODE   InpMode               = BOTMODE_AUTO;     // Mode: Slow / Regular / Beast (also switchable on the panel)
 input double          InpLot                = 0.01;          // Lot size per position (also changeable on the panel)
-input int             InpBatchMax           = 20;            // Never more than this many positions in one batch
-input double          InpDailyTargetPct     = 10;            // Daily target for EVERY mode: stop new batches at +this % of the day's starting balance (0 = off)
+input double          InpDailyTargetPct     = 10;            // Daily target for EVERY mode: stop new trades at +this % of the day's starting balance (0 = off)
 input double          InpTargetSlow         = 5;             // (not used since v19.40: the daily target is InpDailyTargetPct for every mode)
 input double          InpTargetRegular      = 7;             // (not used since v19.40)
 input double          InpTargetBeast        = 10;            // (not used since v19.40)
-input double          InpMaxBatchRiskPct    = 15;            // Batch stop-loss risk at most this % of balance (fewer positions if needed; 0 = off)
 
 input group "News (MT5 economic calendar, live only)"
 input bool            InpNews               = true;          // React to high-impact USD news
@@ -105,7 +103,7 @@ bool           g_collapsed    = false;
 int            g_bias         = 0;      // +1 H1 up structure, -1 down, 0 range / unclear
 string         g_biasText     = "-";
 double         g_eSH = 0, g_eSL = 0;    // latest swing high / low (panel)
-datetime       g_lastBatchEnd = 0;      // after a batch closes, only a NEW break of structure can be traded
+datetime       g_lastTradeEnd = 0;      // after a trade closes, only a NEW break of structure can be traded
 double         g_zoneLevel    = 0;      // pullback zone edge (panel)
 double         g_avgRange     = 0;
 int            g_armBars      = 0;      // candles since the current setup was confirmed
@@ -119,24 +117,23 @@ int            g_setupDir     = 0;      // armed setup: +1 buy / -1 sell when pr
 double         g_level        = 0;      // the pullback's lower high (buy) / higher low (sell)
 double         g_stopRef      = 0;      // the pullback's extreme (stop goes beyond it)
 string         g_setupWhy     = "";
-double         g_lastTraded   = 0;      // level already traded (one batch per break)
+double         g_lastTraded   = 0;      // level already traded (one trade per break)
 string         g_tickText     = "-";
 int            g_wins = 0, g_losses = 0;
 
-// batch state (persisted in global variables)
-int            g_batchSize    = 5;      // size of the NEXT batch
-int            g_batchId      = 0;
-bool           g_batchOpen    = false;
-datetime       g_batchStart   = 0;
-double         g_lastBatchPL  = 0;
-double         g_batchSL = 0, g_batchTP = 0;   // shared stop / target of the open batch
-double         g_batchDist = 0, g_batchRiskPos = 0;
-string         g_batchWhy = "";
-#define BATCH_GRACE_SEC 15
-double         g_batchRisk = 0;                 // money lost if the whole batch hits its stop
+// trade state (persisted in global variables)
+int            g_tradeId      = 0;
+bool           g_tradeOpen    = false;
+datetime       g_tradeStart   = 0;
+double         g_lastTradePL  = 0;
+double         g_tradeSL = 0, g_tradeTP = 0;   // shared stop / target of the open trade
+double         g_tradeDist = 0, g_tradeRiskPos = 0;
+string         g_tradeWhy = "";
+#define TRADE_GRACE_SEC 15
+double         g_tradeRisk = 0;                 // money lost if the whole trade hits its stop
 int            g_smStage = 0;                   // smart exit: 0 initial stop, 1 breakeven set (entry + spread),
                                                 //   2 TP1 reached (stops at TP1), 3 TP2 reached (stops at TP2)
-double         g_smEntry = 0;                   // the batch's average entry price                      // fills of an async batch may take a few seconds
+double         g_smEntry = 0;                   // the trade's average entry price                      // fills of an async trade may take a few seconds
 
 // news state
 datetime       g_newsTime     = 0;
@@ -177,7 +174,7 @@ string StateKey()
   }
 string ManualStopKey() { return StateKey() + "_manualstop_" + _Symbol; }
 bool   ManualStop()    { return GlobalVariableCheck(ManualStopKey()); }
-string BatchKey()      { return StateKey() + "_batch_" + _Symbol; }
+string TradeKey()      { return StateKey() + "_trade_" + _Symbol; }
 string PrefKey()       { return StateKey() + "_pref_" + _Symbol; }
 
 // Mode and lot: the panel's choice is kept across restarts; a value changed in the inputs
@@ -234,10 +231,8 @@ void SetMode(const int m)
    if(m == g_mode)
       return;
    g_mode = m;
-   g_batchSize = ModeStart();
-   SaveBatch();
    SavePrefs();
-   Msg(StringFormat("%s mode: next batch %d position%s", ModeName(), g_batchSize, g_batchSize == 1 ? "" : "s"), CLR_BLUE);
+   Msg(ModeName() + " label: every trade is one position", CLR_BLUE);
   }
 
 void SetLot(const double v)
@@ -247,12 +242,10 @@ void SetLot(const double v)
       return;
    g_lot = n;
    SavePrefs();
-   Msg(StringFormat("Lot size %.2f from the next batch", g_lot), CLR_BLUE);
+   Msg(StringFormat("Lot size %.2f from the next trade", g_lot), CLR_BLUE);
   }
 string TFName(const ENUM_TIMEFRAMES tf) { return StringSubstr(EnumToString(tf), 7); }
 bool   IsBtc()         { return StringFind(_Symbol, "BTC") >= 0; }
-int    ModeStart()     { return 1; }   // v19.41: one position at a time in every mode (no multiplying)
-int    ModeStep()      { return 0; }   // v19.41: the size never grows
 string ModeName()      { return g_mode == BOTMODE_SLOW ? "SLOW" : (g_mode == BOTMODE_REGULAR ? "REGULAR" : "BEAST"); }
 double TargetPct()     { return InpDailyTargetPct; }
 // This bot's result today (closed + open trades only). Equity minus balance would also count deposits and top-ups.
@@ -455,7 +448,7 @@ bool ScanStructure(Structure &st, MqlRates &r[])
 // Reads the chart (once per closed candle) and decides what the bot is waiting for.
 // Pullback entries only; the bot never chases a break:
 //   1. a break of structure (or a shift) sets the side; the move after it is the impulse
-//   2. after the last batch closed, only a break that happened AFTER that close counts
+//   2. after the last trade closed, only a break that happened AFTER that close counts
 //      (no re-entry on the same move: wait for a clear new setup)
 //   3. wait for the pullback: price gives back at least InpPullbackPct of the impulse
 //      (measured from the protective swing behind the break to the impulse extreme) without
@@ -493,9 +486,9 @@ void ReadChart()
    int d  = st.trend;
    int ba = st.breakAge;
    string side = d > 0 ? "UP" : "DOWN";
-   if(g_lastBatchEnd > 0 && r[ba].time <= g_lastBatchEnd)
+   if(g_lastTradeEnd > 0 && r[ba].time <= g_lastTradeEnd)
      {
-      g_setupWhy = side + ": batch closed on this move, waiting for a new break of structure";
+      g_setupWhy = side + ": trade closed on this move, waiting for a new break of structure";
       return;
      }
    // spike filter: a move made of abnormal candles (news, liquidations) is not a trend; its
@@ -779,51 +772,43 @@ int NewsSignal(double &stop)
   }
 
 //==================================================================
-//  BATCHES
+//  TRADEES
 //==================================================================
-void SaveBatch()
+void SaveTrade()
   {
-   GlobalVariableSet(BatchKey() + "_size", g_batchSize);
-   GlobalVariableSet(BatchKey() + "_id", g_batchId);
-   GlobalVariableSet(BatchKey() + "_open", g_batchOpen ? 1 : 0);
-   GlobalVariableSet(BatchKey() + "_start", (double)g_batchStart);
-   GlobalVariableSet(BatchKey() + "_last", g_lastBatchPL);
-   GlobalVariableSet(BatchKey() + "_risk", g_batchRisk);
-   GlobalVariableSet(BatchKey() + "_mode", (double)g_mode);
-   GlobalVariableSet(BatchKey() + "_sl", g_batchSL);
-   GlobalVariableSet(BatchKey() + "_tp", g_batchTP);
-   GlobalVariableSet(BatchKey() + "_smst", g_smStage);
-   GlobalVariableSet(BatchKey() + "_sment", g_smEntry);
-   GlobalVariableSet(BatchKey() + "_end", (double)g_lastBatchEnd);
+   GlobalVariableSet(TradeKey() + "_id", g_tradeId);
+   GlobalVariableSet(TradeKey() + "_open", g_tradeOpen ? 1 : 0);
+   GlobalVariableSet(TradeKey() + "_start", (double)g_tradeStart);
+   GlobalVariableSet(TradeKey() + "_last", g_lastTradePL);
+   GlobalVariableSet(TradeKey() + "_risk", g_tradeRisk);
+   GlobalVariableSet(TradeKey() + "_sl", g_tradeSL);
+   GlobalVariableSet(TradeKey() + "_tp", g_tradeTP);
+   GlobalVariableSet(TradeKey() + "_smst", g_smStage);
+   GlobalVariableSet(TradeKey() + "_sment", g_smEntry);
+   GlobalVariableSet(TradeKey() + "_end", (double)g_lastTradeEnd);
   }
 
-void LoadBatch()
+void LoadTrade()
   {
-   g_batchSize = ModeStart();
-   if(MQLInfoInteger(MQL_TESTER) || !GlobalVariableCheck(BatchKey() + "_size"))
+   if(MQLInfoInteger(MQL_TESTER) || !GlobalVariableCheck(TradeKey() + "_id"))
       return;
-   g_batchSize   = (int)GlobalVariableGet(BatchKey() + "_size");
-   g_batchId     = (int)GlobalVariableGet(BatchKey() + "_id");
-   g_batchOpen   = GlobalVariableGet(BatchKey() + "_open") > 0;
-   g_batchStart  = (datetime)(long)GlobalVariableGet(BatchKey() + "_start");
-   g_lastBatchPL = GlobalVariableGet(BatchKey() + "_last");
-   g_batchRisk   = GlobalVariableCheck(BatchKey() + "_risk") ? GlobalVariableGet(BatchKey() + "_risk") : 0;
-   g_batchSL     = GlobalVariableCheck(BatchKey() + "_sl") ? GlobalVariableGet(BatchKey() + "_sl") : 0;
-   g_batchTP     = GlobalVariableCheck(BatchKey() + "_tp") ? GlobalVariableGet(BatchKey() + "_tp") : 0;
-   g_smStage     = GlobalVariableCheck(BatchKey() + "_smst") ? (int)GlobalVariableGet(BatchKey() + "_smst") : 0;
-   g_smEntry     = GlobalVariableCheck(BatchKey() + "_sment") ? GlobalVariableGet(BatchKey() + "_sment") : 0;
-   g_lastBatchEnd = GlobalVariableCheck(BatchKey() + "_end") ? (datetime)(long)GlobalVariableGet(BatchKey() + "_end") : 0;
-   // a different mode than last time starts again from that mode's first size
-   if(!GlobalVariableCheck(BatchKey() + "_mode") || (int)GlobalVariableGet(BatchKey() + "_mode") != (int)g_mode)
-      g_batchSize = ModeStart();
-   g_batchSize   = MathMax(ModeStart(), MathMin(g_batchSize, InpBatchMax));
+   g_tradeId     = (int)GlobalVariableGet(TradeKey() + "_id");
+   g_tradeOpen   = GlobalVariableGet(TradeKey() + "_open") > 0;
+   g_tradeStart  = (datetime)(long)GlobalVariableGet(TradeKey() + "_start");
+   g_lastTradePL = GlobalVariableGet(TradeKey() + "_last");
+   g_tradeRisk   = GlobalVariableCheck(TradeKey() + "_risk") ? GlobalVariableGet(TradeKey() + "_risk") : 0;
+   g_tradeSL     = GlobalVariableCheck(TradeKey() + "_sl") ? GlobalVariableGet(TradeKey() + "_sl") : 0;
+   g_tradeTP     = GlobalVariableCheck(TradeKey() + "_tp") ? GlobalVariableGet(TradeKey() + "_tp") : 0;
+   g_smStage     = GlobalVariableCheck(TradeKey() + "_smst") ? (int)GlobalVariableGet(TradeKey() + "_smst") : 0;
+   g_smEntry     = GlobalVariableCheck(TradeKey() + "_sment") ? GlobalVariableGet(TradeKey() + "_sment") : 0;
+   g_lastTradeEnd = GlobalVariableCheck(TradeKey() + "_end") ? (datetime)(long)GlobalVariableGet(TradeKey() + "_end") : 0;
   }
 
-// Net result of the batch: all deals of the positions this EA opened on this symbol since the
-// batch opened (found by their opening deal, so stop / target closes count whatever their magic).
-double BatchResult()
+// Net result of the trade: all deals of the positions this EA opened on this symbol since the
+// trade opened (found by their opening deal, so stop / target closes count whatever their magic).
+double TradeResult()
   {
-   if(!HistorySelect(g_batchStart - 60, TimeCurrent() + 60))
+   if(!HistorySelect(g_tradeStart - 60, TimeCurrent() + 60))
       return 0;
    long ids[];
    int  m = 0;
@@ -832,7 +817,7 @@ double BatchResult()
      {
       ulong d = HistoryDealGetTicket(i);
       if(d == 0 || HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol || HistoryDealGetInteger(d, DEAL_ENTRY) != DEAL_ENTRY_IN
-         || HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic || (datetime)HistoryDealGetInteger(d, DEAL_TIME) < g_batchStart - 5)
+         || HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic || (datetime)HistoryDealGetInteger(d, DEAL_TIME) < g_tradeStart - 5)
          continue;
       ArrayResize(ids, m + 1);
       ids[m++] = HistoryDealGetInteger(d, DEAL_POSITION_ID);
@@ -855,59 +840,28 @@ double BatchResult()
    return pl;
   }
 
-// A batch is finished when none of its positions is open. Its result decides the next size:
-//   win  (profit above 20% of the batch's risk)  -> Slow +1, Regular +2, Beast +5
-//   loss (loss beyond 20% of the batch's risk)   -> Slow -1, Regular -2, Beast back to 5
-//   about zero (breakeven exits, spread)         -> size unchanged: no increase on a 0 result
-void CheckBatchEnd()
+// A trade is finished when its position is closed. Records the result; the size never changes.
+void CheckTradeEnd()
   {
-   if(!g_batchOpen || CountOurs() > 0 || TimeCurrent() - g_batchStart < BATCH_GRACE_SEC)
+   if(!g_tradeOpen || CountOurs() > 0 || TimeCurrent() - g_tradeStart < TRADE_GRACE_SEC)
       return;
-   g_lastBatchPL = BatchResult();
-   g_batchOpen = false;
-   g_lastBatchEnd = TimeCurrent();
+   g_lastTradePL = TradeResult();
+   g_tradeOpen = false;
+   g_lastTradeEnd = TimeCurrent();
    g_lastEntryBar = 0;                               // re-read the chart now
-   double neutral = MathMax(0.2 * g_batchRisk, 0.01);
-   string verdict;
-   if(g_lastBatchPL > neutral)
-     {
-      g_batchSize = MathMin(g_batchSize + ModeStep(), InpBatchMax);
-      verdict = "win";
-     }
-   else if(g_lastBatchPL < -neutral)
-     {
-      g_batchSize = (g_mode == BOTMODE_BEAST) ? ModeStart() : MathMax(ModeStart(), g_batchSize - ModeStep());
-      verdict = "loss";
-     }
-   else
-      verdict = "about zero, size kept";
-   SaveBatch();
-   Msg(StringFormat("Batch %d %+.2f (%s): next batch %d", g_batchId, g_lastBatchPL, verdict, g_batchSize),
+   double neutral = MathMax(0.2 * g_tradeRisk, 0.01);
+   string verdict = g_lastTradePL > neutral ? "win" : (g_lastTradePL < -neutral ? "loss" : "about zero");
+   SaveTrade();
+   Msg(StringFormat("Trade %d %+.2f (%s)", g_tradeId, g_lastTradePL, verdict),
        verdict == "win" ? CLR_GREEN : (verdict == "loss" ? CLR_RED : CLR_MUTED));
   }
 
-// Which take-profit level position i of n gets: about 40% at TP1, 40% at TP2, the rest at TP3.
-//   1 position: TP2.  2 positions: TP1 + TP3.  5: 2 x TP1, 2 x TP2, 1 x TP3.  10: 4 / 4 / 2.
-int TierFor(const int i, const int n)
+// Opens one trade: a single position with the structure stop and the 3R target on the server.
+// Nothing new while a position of this EA is open (see Engine). Counter and continuation setups
+// are allowed once it has closed.
+bool OpenTrade(const int dir, const double stopPrice, const string why)
   {
-   if(n == 1)
-      return 3;                                    // one position: its server target is TP3 (3R)
-   if(n == 2)
-      return i == 0 ? 1 : 3;
-   int k1 = (int)MathRound(n * 0.4), k2 = (int)MathRound(n * 0.4);
-   if(k1 + k2 >= n)
-      k2 = n - k1 - 1;
-   return i < k1 ? 1 : (i < k1 + k2 ? 2 : 3);
-  }
-
-double TierR(const int tier) { return tier == 1 ? InpTP1R : (tier == 2 ? InpTP2R : REWARD_R); }
-
-// Opens the batch: all positions share the structure stop; targets are staggered TP1 / TP2 / TP3.
-bool OpenBatch(const int dir, const double stopPrice, const string why)
-  {
-   // v19.41: one position at a time. Nothing new while a position of this EA is open; after it closes,
-   // a counter or continuation setup can be taken, but only one position each time.
-   if(g_batchOpen || CountOurs() > 0)
+   if(g_tradeOpen || CountOurs() > 0)
       return false;
    MqlTick tk;
    if(!SymbolInfoTick(_Symbol, tk))
@@ -936,65 +890,35 @@ bool OpenBatch(const int dir, const double stopPrice, const string why)
       return false;
      }
    double tpPrice = entry + dir * REWARD_R * dist;
-
-   // batch size, trimmed so the whole batch never risks more than InpMaxBatchRiskPct of the balance
-   int n = 1;                                       // v19.41: always one position
    double ts = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
    double tv = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
    double riskPerPos = (ts > 0) ? dist / ts * tv * g_lot : 0;
-   if(InpMaxBatchRiskPct > 0 && riskPerPos > 0)
-     {
-      int cap = (int)MathFloor(AccountInfoDouble(ACCOUNT_BALANCE) * InpMaxBatchRiskPct / 100.0 / riskPerPos);
-      if(cap < 1)
-        {
-         g_lastSignal = StringFormat("%s skipped: one position risks %.2f, above %.0f%% of balance", why, riskPerPos,
-                                     InpMaxBatchRiskPct);
-         return false;
-        }
-      n = MathMin(n, cap);
-     }
 
-   g_batchId++;
-   g_batchStart = TimeCurrent();
-   g_batchSL = stopPrice;  g_batchTP = tpPrice;  g_batchDist = dist;  g_batchRiskPos = riskPerPos;  g_batchWhy = why;
+   g_tradeId++;
+   g_tradeStart = TimeCurrent();
+   g_tradeSL = stopPrice;  g_tradeTP = tpPrice;  g_tradeDist = dist;  g_tradeRiskPos = riskPerPos;  g_tradeWhy = why;
    g_smStage = 0;  g_smEntry = 0;
-   g_batchRisk = riskPerPos * n;
-   // fire every order of the batch at once (no waiting for each confirmation), so all positions
-   // fill within about a second at nearly the same price
-   // every position gets its own take profit ON THE BROKER'S SERVER (TP1 / TP2 / TP3), so the
-   // partial profits are taken even when MT5, the PC or the internet is off
-   int opened = 0;
-   string comment = InpTradeComment + ":B" + IntegerToString(g_batchId);
-   for(int i = 0; i < n; i++)
+   g_tradeRisk = riskPerPos;
+   string err;
+   string comment = InpTradeComment + " #" + IntegerToString(g_tradeId);
+   if(!g_exec.OpenAsync(dir, g_lot, stopPrice, tpPrice, comment, err))
      {
-      string err;
-      int    tier = TierFor(i, n);
-      double tpI  = entry + dir * TierR(tier) * dist;
-      if(!g_exec.OpenAsync(dir, g_lot, stopPrice, tpI, comment + ":T" + IntegerToString(tier), err))
-        {
-         Msg("Order failed: " + err, CLR_RED);
-         break;
-        }
-      opened++;
-     }
-   if(opened == 0)
-     {
-      g_batchId--;
+      Msg("Order failed: " + err, CLR_RED);
+      g_tradeId--;
       return false;
      }
-   g_batchOpen = true;
-   g_batchRisk = riskPerPos * opened;
-   SaveBatch();
-   g_lastSignal = StringFormat("%s: %s %d x %.2f, stop %s, target %s", why, dir > 0 ? "BUY" : "SELL", opened, g_lot,
+   g_tradeOpen = true;
+   SaveTrade();
+   g_lastSignal = StringFormat("%s: %s %.2f, stop %s, target %s", why, dir > 0 ? "BUY" : "SELL", g_lot,
                                DoubleToString(stopPrice, _Digits), DoubleToString(tpPrice, _Digits));
    Msg(g_lastSignal, CLR_BLUE);
    return true;
   }
 
-// A position that filled without its stop or target (the broker dropped them) gets the batch's.
-void FixBatchStops()
+// A position that filled without its stop or target (the broker dropped them) gets the trade's.
+void FixTradeStops()
   {
-   if(g_batchSL <= 0)
+   if(g_tradeSL <= 0)
       return;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
@@ -1004,8 +928,8 @@ void FixBatchStops()
       if(PositionGetDouble(POSITION_SL) == 0 || PositionGetDouble(POSITION_TP) == 0)
         {
          string err;
-         double sl = PositionGetDouble(POSITION_SL) > 0 ? PositionGetDouble(POSITION_SL) : g_batchSL;
-         double tp = PositionGetDouble(POSITION_TP) > 0 ? PositionGetDouble(POSITION_TP) : g_batchTP;
+         double sl = PositionGetDouble(POSITION_SL) > 0 ? PositionGetDouble(POSITION_SL) : g_tradeSL;
+         double tp = PositionGetDouble(POSITION_TP) > 0 ? PositionGetDouble(POSITION_TP) : g_tradeTP;
          if(!g_exec.SetSLTP(t, sl, tp, err))
             Print(err);
         }
@@ -1013,13 +937,13 @@ void FixBatchStops()
   }
 
 // Partial profits. Each position carries its own take profit ON THE SERVER: about 40% of the
-// batch at TP1 (0.7R), 40% at TP2 (2R), the rest at TP3 (3R): they close there even if MT5 is off.
+// trade at TP1 (0.7R), 40% at TP2 (2R), the rest at TP3 (3R): they close there even if MT5 is off.
 // While MT5 is online the EA also protects what is left:
 //   stage 0  price reaches InpBreakevenR x R -> every stop moves to entry + spread          -> 1
 //   stage 1  TP1 touched -> every remaining stop moves to TP1                               -> 2
 //   stage 2  TP2 touched -> every remaining stop moves to TP2 (TP3 remains the target)       -> 3
 // Stops only ever move in the trade's favour, and a rejected move is retried after 5 s.
-// Touches are judged on the best price since the batch opened (M1 candles + live ticks), so a
+// Touches are judged on the best price since the trade opened (M1 candles + live ticks), so a
 // spike missed while offline still counts; if price is already back past the new stop level,
 // the remaining positions are closed at market.
 // A stop may only move in the trade's favour: never backwards, never a no-op resend
@@ -1031,9 +955,9 @@ bool StopImproves(const int dir, const double want, const double cur)
    return dir > 0 ? (want > cur + tick) : (want < cur - tick);
   }
 
-// Moves every stop of the batch to 'sl' where that is an improvement. Returns true only when
+// Moves every stop of the trade to 'sl' where that is an improvement. Returns true only when
 // the broker accepted every move (or none was needed). A rejected move is retried after 5 s.
-bool MoveBatchStops(const ulong &tk[], const int n, const int dir, const double sl, string &err)
+bool MoveTradeStops(const ulong &tk[], const int n, const int dir, const double sl, string &err)
   {
    static datetime retryAt = 0;
    if(TimeCurrent() < retryAt)
@@ -1055,7 +979,7 @@ bool MoveBatchStops(const ulong &tk[], const int n, const int dir, const double 
 
 void ManageSmartExit()
   {
-   if(!InpSmartExit || !g_batchOpen)
+   if(!InpSmartExit || !g_tradeOpen)
       return;
    ulong  tk[];
    int    n = 0, dir = 0;
@@ -1076,14 +1000,14 @@ void ManageSmartExit()
       return;
    if(g_smEntry <= 0)
      {
-      if(TimeCurrent() - g_batchStart < 3)
+      if(TimeCurrent() - g_tradeStart < 3)
          return;                                     // let all async fills arrive first
-      g_smEntry = sumOpen / n;                       // first time the batch is seen filled
-      if(g_batchSL <= 0)
-         g_batchSL = sl0;                            // e.g. after a restart without saved state
-      SaveBatch();
+      g_smEntry = sumOpen / n;                       // first time the trade is seen filled
+      if(g_tradeSL <= 0)
+         g_tradeSL = sl0;                            // e.g. after a restart without saved state
+      SaveTrade();
      }
-   double risk = dir * (g_smEntry - g_batchSL);
+   double risk = dir * (g_smEntry - g_tradeSL);
    if(risk <= 0)
       return;
    double T  = REWARD_R * risk;
@@ -1096,16 +1020,16 @@ void ManageSmartExit()
    string err;
 
    double TP1 = L1, TP2 = L2;
-   // best price since the batch opened, from the M1 candles + the live price: a TP1 / TP2 touch
+   // best price since the trade opened, from the M1 candles + the live price: a TP1 / TP2 touch
    // that happened while MT5 was offline or between ticks still counts
    // (from the candle after the entry: the entry candle's extreme may come from before the entry)
-   static double seen = 0;                            // best live price seen during this batch
-   static int    seenBatch = -1;
-   if(seenBatch != g_batchId) { seen = px; seenBatch = g_batchId; }
+   static double seen = 0;                            // best live price seen during this trade
+   static int    seenTrade = -1;
+   if(seenTrade != g_tradeId) { seen = px; seenTrade = g_tradeId; }
    if(dir * (px - seen) > 0) seen = px;
    double best = seen;
    double hl[];
-   datetime from = (datetime)(g_batchStart - g_batchStart % 60 + 60);
+   datetime from = (datetime)(g_tradeStart - g_tradeStart % 60 + 60);
    if(TimeCurrent() >= from)
      {
       if(dir > 0 && CopyHigh(_Symbol, PERIOD_M1, from, TimeCurrent(), hl) > 0)
@@ -1132,14 +1056,14 @@ void ManageSmartExit()
                   Print(err2);
               }
          g_smStage = 1;
-         SaveBatch();
+         SaveTrade();
          Msg("Breakeven missed while offline: remaining positions closed at market", CLR_AMBER);
          return;
         }
-      if(MoveBatchStops(tk, n, dir, BEStop, err2))
+      if(MoveTradeStops(tk, n, dir, BEStop, err2))
         {
          g_smStage = 1;
-         SaveBatch();
+         SaveTrade();
          Msg("Breakeven: all stops moved to entry + spread", CLR_GREEN);
         }
       return;
@@ -1158,14 +1082,14 @@ void ManageSmartExit()
                   Print(err2);
               }
          g_smStage = 2;
-         SaveBatch();
+         SaveTrade();
          Msg("TP1 touched while offline: price already back below TP1, remaining positions closed", CLR_AMBER);
          return;
         }
-      if(MoveBatchStops(tk, n, dir, TP1, err2))
+      if(MoveTradeStops(tk, n, dir, TP1, err2))
         {
          g_smStage = 2;
-         SaveBatch();
+         SaveTrade();
          Msg("TP1 reached: stops of the remaining positions moved to TP1", CLR_GREEN);
         }
       return;
@@ -1184,14 +1108,14 @@ void ManageSmartExit()
                   Print(err2);
               }
          g_smStage = 3;
-         SaveBatch();
+         SaveTrade();
          Msg("TP2 touched while offline: price already back below TP2, remaining positions closed", CLR_AMBER);
          return;
         }
-      if(MoveBatchStops(tk, n, dir, TP2, err2))
+      if(MoveTradeStops(tk, n, dir, TP2, err2))
         {
          g_smStage = 3;
-         SaveBatch();
+         SaveTrade();
          Msg(StringFormat("TP2 reached: stops of the last %d position(s) moved to TP2", n), CLR_GREEN);
         }
       return;
@@ -1207,7 +1131,7 @@ int OnInit()
    ChartSetInteger(0, CHART_FOREGROUND, false);
    ChartSetInteger(0, CHART_SHOW_ONE_CLICK, false);
    LoadPrefs();
-   if(g_lot <= 0 || InpBatchMax < ModeStart() || InpSwingBars < 1)
+   if(g_lot <= 0 || InpSwingBars < 1)
      {
       Print("XAUScalper: check the inputs");
       return INIT_PARAMETERS_INCORRECT;
@@ -1217,7 +1141,7 @@ int OnInit()
 
    RiskConfig cfg;
    cfg.magic = InpMagic;  cfg.riskPct = 1.0;  cfg.minLotMaxRiskPct = 0;  cfg.maxDailyLossPct = 0;
-   cfg.dailyTargetPct = 0;  cfg.maxConsecLosses = 0;  cfg.maxPositions = InpBatchMax;  cfg.maxDailyTrades = 0;
+   cfg.dailyTargetPct = 0;  cfg.maxConsecLosses = 0;  cfg.maxPositions = 1;  cfg.maxDailyTrades = 0;
    cfg.minSecBetweenTrades = 0;  cfg.cooldownAfterLossMin = 0;  cfg.emergencyDDPct = 0;
    cfg.emergencyMarginLevel = InpEmergencyMarginLevel;  cfg.marginBufferPct = 0;
    cfg.emergencyPolicy = EMERGENCY_CLOSE_ALL;
@@ -1233,11 +1157,11 @@ int OnInit()
    if(MQLInfoInteger(MQL_TESTER))
       g_state = BOT_RUNNING;
    g_wasConnected = (bool)TerminalInfoInteger(TERMINAL_CONNECTED);
-   LoadBatch();
-   if(!g_batchOpen && CountOurs() > 0)          // positions without saved batch state
+   LoadTrade();
+   if(!g_tradeOpen && CountOurs() > 0)          // positions without saved trade state
      {
-      g_batchOpen = true;
-      g_batchStart = TimeCurrent() - 7 * 86400;
+      g_tradeOpen = true;
+      g_tradeStart = TimeCurrent() - 7 * 86400;
      }
    if(IsRealAccount() && !InpAllowReal)
       Msg("REAL account: no new trades unless 'Allow trading on a REAL account' is on.", CLR_RED);
@@ -1291,7 +1215,7 @@ void OnTimer()
 //==================================================================
 void Engine()
   {
-   CheckBatchEnd();
+   CheckTradeEnd();
    ManageSmartExit();
    UpdateNews();
    int phase = NewsPhase();
@@ -1316,16 +1240,16 @@ void Engine()
       g_block = g_risk.LockText();
       return;
      }
-   if(CountOurs() > 0 || g_batchOpen)
+   if(CountOurs() > 0 || g_tradeOpen)
      {
       g_block = "";
-      FixBatchStops();
-      return;                                     // one batch at a time
+      FixTradeStops();
+      return;                                     // one trade at a time
      }
-   // daily target of the mode (Slow 5%, Regular 10%, Beast 15%): done for the day once reached
+   // daily target (10% of the day's starting balance): done for the day once reached
    if(TargetReached())
      {
-      g_block = StringFormat("daily target %.0f%% reached (%s): no new batches until tomorrow", TargetPct(),
+      g_block = StringFormat("daily target %.0f%% reached (%s): no new trades until tomorrow", TargetPct(),
                              Signed(DayResult()));
       return;
      }
@@ -1344,7 +1268,7 @@ void Engine()
       if(d != 0)
         {
          g_newsTraded = g_newsTime;
-         OpenBatch(d, stop, "news breakout");
+         OpenTrade(d, stop, "news breakout");
         }
       return;
      }
@@ -1389,7 +1313,7 @@ void Engine()
    double stop   = g_stopRef - g_setupDir * buffer;
    g_block = "";
    g_lastTraded = g_level;
-   OpenBatch(g_setupDir, stop, TFName(InpStructureTF) + " pullback entry");
+   OpenTrade(g_setupDir, stop, TFName(InpStructureTF) + " pullback entry");
   }
 
 //==================================================================
@@ -1514,7 +1438,7 @@ void DoStop()
   {
    g_state = BOT_STOPPED;
    GlobalVariableSet(ManualStopKey(), 1);
-   Msg("STOPPED: no new batches. Open positions keep their SL / TP.", CLR_AMBER);
+   Msg("STOPPED: no new trades. Open positions keep their SL / TP.", CLR_AMBER);
   }
 
 void DoCloseAll()
@@ -1594,11 +1518,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       if(PositionSelectByTicket((ulong)pid))
         {
          double fill = PositionGetDouble(POSITION_PRICE_OPEN);
-         double sl   = PositionGetDouble(POSITION_SL) > 0 ? PositionGetDouble(POSITION_SL) : g_batchSL;
-         string cm   = PositionGetString(POSITION_COMMENT);
-         if(StringFind(cm, ":T") < 0)
-            cm = HistoryDealGetString(trans.deal, DEAL_COMMENT);
-         double mult = StringFind(cm, ":T1") >= 0 ? InpTP1R : (StringFind(cm, ":T2") >= 0 ? InpTP2R : REWARD_R);
+         double sl   = PositionGetDouble(POSITION_SL) > 0 ? PositionGetDouble(POSITION_SL) : g_tradeSL;
+         double mult = REWARD_R;                    // one position per trade: its target is TP3 (3R)
          if(sl > 0 && d * (fill - sl) > 0)
            {
             double tp = fill + d * mult * (d * (fill - sl));
@@ -1610,10 +1531,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
               }
            }
         }
-      JournalOpen(HistoryDealGetInteger(trans.deal, DEAL_POSITION_ID), d, "STRUCTURE", g_batchWhy,
+      JournalOpen(HistoryDealGetInteger(trans.deal, DEAL_POSITION_ID), d, "STRUCTURE", g_tradeWhy,
                   HistoryDealGetDouble(trans.deal, DEAL_VOLUME), HistoryDealGetDouble(trans.deal, DEAL_PRICE),
-                  tk.ask - tk.bid, g_batchDist, REWARD_R * g_batchDist, 0, g_batchRiskPos, 0, 0,
-                  "batch " + IntegerToString(g_batchId));
+                  tk.ask - tk.bid, g_tradeDist, REWARD_R * g_tradeDist, 0, g_tradeRiskPos, 0, 0,
+                  "trade " + IntegerToString(g_tradeId));
       return;
      }
    if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
@@ -1825,7 +1746,7 @@ void BuildPanel()
    MkButton("b_min", PANEL_W - 146, 8, 22, 20, "-", CLR_GREY, clrWhite, 10);
    MkLabel("info", 14, 44, " ", CLR_MUTED, 8);
 
-   string titles[6] = {"BALANCE", "EQUITY", "DAY P/L / TARGET", "OPEN P/L", "NEXT BATCH", "NEXT HIGH-IMPACT NEWS"};
+   string titles[6] = {"BALANCE", "EQUITY", "DAY P/L / TARGET", "OPEN P/L", "NEXT TRADE", "NEXT HIGH-IMPACT NEWS"};
    for(int i = 0; i < 6; i++)
      {
       int x = 14 + (i % 3) * 178;
@@ -1842,7 +1763,7 @@ void BuildPanel()
    MkButton("b_close", 248, 188, 120, 32, "CLOSE ALL", CLR_GREY,    clrWhite, 9);
    MkButton("b_emerg", 376, 188, 152, 32, "EMERGENCY", CLR_DARKRED, clrWhite, 9);
 
-   // mode and lot size, changeable while running (apply from the next batch)
+   // mode and lot size, changeable while running (apply from the next trade)
    MkLabel("l_mode", 14, 234, "MODE", CLR_MUTED, 7, "Arial Bold");
    MkButton("b_m0", 52,  228, 70, 24, "SLOW",    CLR_GREY, clrWhite, 8);
    MkButton("b_m1", 126, 228, 80, 24, "REGULAR", CLR_GREY, clrWhite, 8);
@@ -1852,7 +1773,7 @@ void BuildPanel()
    MkEdit("e_lot", 370, 228, 70, 24, DoubleToString(g_lot, 2));
    MkButton("b_lp", 444, 228, 26, 24, "+", CLR_GREY, clrWhite, 10);
 
-   MkLabel("t_title", 14, 262, "BATCH POSITIONS (0)", CLR_MUTED, 7, "Arial Bold");
+   MkLabel("t_title", 14, 262, "OPEN POSITIONS (0)", CLR_MUTED, 7, "Arial Bold");
    string heads[6] = {"TICKET", "TYPE", "OPEN", "STOP LOSS", "TAKE PROFIT", "P/L"};
    for(int c = 0; c < 6; c++)
       MkLabel("h" + IntegerToString(c), ColX(c), ROW_Y0 + 6, heads[c], CLR_MUTED, 7, "Arial",
@@ -1866,7 +1787,7 @@ void BuildPanel()
       MkButton("rx" + IntegerToString(r), 500, y - 2, 26, 18, "X", CLR_RED, clrWhite, 8);
       ShowObj("rx" + IntegerToString(r), false);
      }
-   MkLabel("t_empty", PANEL_W / 2, ROW_Y0 + 60, "No open batch", CLR_MUTED, 9, "Arial", ANCHOR_UPPER);
+   MkLabel("t_empty", PANEL_W / 2, ROW_Y0 + 60, "No open trade", CLR_MUTED, 9, "Arial", ANCHOR_UPPER);
 
    MkRect("sep3", 12, PANEL_H - 52, PANEL_W - 24, 1, CLR_BORDER, CLR_BORDER);
    MkLabel("f_msg",  14, PANEL_H - 44, g_lastMsg, g_lastMsgColor, 8);
@@ -1879,11 +1800,11 @@ string Signed(const double v) { return (v >= 0 ? "+" : "") + DoubleToString(v, 2
 string SmartExitText()
   {
    if(!InpSmartExit)
-      return "Batch open: closes at its stop loss / take profit.";
-   if(g_smEntry <= 0 || g_batchSL <= 0)
-      return "Batch open: waiting for the fills.";
-   double risk = MathAbs(g_smEntry - g_batchSL);
-   int    dir  = (g_batchSL < g_smEntry) ? 1 : -1;
+      return "Trade open: closes at its stop loss / take profit.";
+   if(g_smEntry <= 0 || g_tradeSL <= 0)
+      return "Trade open: waiting for the fills.";
+   double risk = MathAbs(g_smEntry - g_tradeSL);
+   int    dir  = (g_tradeSL < g_smEntry) ? 1 : -1;
    double L1 = g_smEntry + dir * InpTP1R * risk, L2 = g_smEntry + dir * InpTP2R * risk;
    double BE = g_smEntry + dir * InpBreakevenR * risk;
    string lv = "TP1 " + DoubleToString(L1, 2) + "  TP2 " + DoubleToString(L2, 2) + ": ";
@@ -1926,7 +1847,7 @@ void UpdatePanel()
    else
       SetText("s_v2", Signed(DayResult()), PLColor(DayResult()));
    SetText("s_v3", Signed(openPL), PLColor(openPL));
-   SetText("s_v4", ModeName() + ": " + IntegerToString(g_batchSize) + " x " + DoubleToString(g_lot, 2), CLR_TEXT);
+   SetText("s_v4", "1 x " + DoubleToString(g_lot, 2), CLR_TEXT);
    for(int m = 0; m < 3; m++)
      {
       color mc = (m == g_mode) ? CLR_BLUE : CLR_GREY;
@@ -1956,8 +1877,8 @@ void UpdatePanel()
    else if(g_tickText != "-" && CountOurs() == 0 && g_setupDir != 0)
       SetText("sig2", "Real ticks: " + g_tickText, CLR_MUTED);
    else
-      SetText("sig2", StringFormat("Last batch %s   won %d / lost %d positions   %s swing H %s  L %s",
-                                   Signed(g_lastBatchPL), g_wins, g_losses, TFName(InpStructureTF),
+      SetText("sig2", StringFormat("Last trade %s   won %d / lost %d positions   %s swing H %s  L %s",
+                                   Signed(g_lastTradePL), g_wins, g_losses, TFName(InpStructureTF),
                                    DoubleToString(g_eSH, 2), DoubleToString(g_eSL, 2)), CLR_MUTED);
 
    int row = 0, total = 0;
@@ -1990,7 +1911,7 @@ void UpdatePanel()
       g_rowTicket[row] = 0;
       ShowObj("rx" + IntegerToString(row), false);
      }
-   string tt = "BATCH POSITIONS (" + IntegerToString(total) + ")";
+   string tt = "OPEN POSITIONS (" + IntegerToString(total) + ")";
    if(total > MAX_ROWS)
       tt += "   showing first " + IntegerToString(MAX_ROWS);
    SetText("t_title", tt, CLR_MUTED);
