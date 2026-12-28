@@ -187,3 +187,17 @@ scripts/                           install, add-account, start/stop MT5, auto-st
   gold and bitcoin move by very different amounts per lot.
 - Not done yet: ranking the setups across symbols and picking the strongest one. That needs one
   controller reading all symbols, which is a larger change.
+
+## XScanner (multi-pair scanner, v1.00)
+
+`src/XScanner.mq5` is a separate EA. It scans every symbol in `InpSymbols` on closed M1 candles, using the same pullback rules as XAUScalper, and takes the best-ranked armed setup.
+
+- Attach ONE copy to ONE chart. It does not need the chart's symbol.
+- One trade at a time across all pairs. A new trade waits until the open one closes.
+- Ranking: score 0..1 from the strength of the turn candle and the size of the impulse. `InpMinScore` is the minimum to trade.
+- Risk: `InpRiskPct` of balance per trade. If even the smallest lot risks more than that, the setup is skipped (this can block trades on small demo balances).
+- Exits: breakeven, then TP1, then TP2 stop moves; TP3 at `InpTP3R` R on the broker server.
+- Daily target: `InpDailyTargetPct` of the start-of-day balance, counted on this EA's trades only.
+- Journal: `XScanner_journal.csv` in MQL5/Files.
+- Not done yet: backtest-based ranking, news filter, tick-flow confirmation. The score is built in, not tested on history.
+- Do not run XAUScalper and XScanner on the same account at the same time.

@@ -11,9 +11,11 @@ export WINEDEBUG=-all
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EA_SRC="$REPO_DIR/src/XAUScalper.mq5"
 INC_SRC="$REPO_DIR/src/Include/XAUScalper"
+SCAN_SRC="$REPO_DIR/src/XScanner.mq5"
 
 [ -x "$WINE" ]    || { echo "Wine not found at $WINE (set WINE=/path/to/wine)"; exit 1; }
 [ -f "$EA_SRC" ]  || { echo "Source not found: $EA_SRC"; exit 1; }
+[ -f "$SCAN_SRC" ] || { echo "Source not found: $SCAN_SRC"; exit 1; }
 [ -d "$INC_SRC" ] || { echo "Include folder not found: $INC_SRC"; exit 1; }
 
 EDITOR_EXE="$(find "$WINEPREFIX/drive_c" -iname 'MetaEditor64.exe' 2>/dev/null | head -n1)"
@@ -58,11 +60,14 @@ for mql5 in "${MQL5_DIRS[@]}"; do
   mkdir -p "$mql5/Include/XAUScalper" "$mql5/Profiles/Tester"
   cp "$INC_SRC"/*.mqh "$mql5/Include/XAUScalper/"
   cp "$EA_SRC" "$mql5/Experts/XAUScalper.mq5"
+  cp "$SCAN_SRC" "$mql5/Experts/XScanner.mq5"
   cp "$REPO_DIR"/tools/presets/*.set "$mql5/Profiles/Tester/"
   echo "    files copied (old versions' files removed)"
   compile "$mql5/Experts/XAUScalper.mq5" "$mql5"
+  compile "$mql5/Experts/XScanner.mq5" "$mql5"
 done
 
 echo
-echo "Next: in MetaEditor compile (F7) Experts/XAUScalper.mq5, then attach XAUScalper to ONE chart per"
-echo "market (XAUUSDm and/or BTCUSDm). Tester presets: structure_gold.set, structure_btc.set."
+echo "Next: in MetaEditor compile (F7) Experts/XAUScalper.mq5 and Experts/XScanner.mq5."
+echo "Attach XAUScalper to ONE chart per market (XAUUSDm and/or BTCUSDm), OR attach XScanner to ONE chart"
+echo "to scan all pairs in its InpSymbols list (never both on the same account). Tester presets: structure_gold.set, structure_btc.set."
