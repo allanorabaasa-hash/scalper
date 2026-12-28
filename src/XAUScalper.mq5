@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Allan"
 #property link      "https://github.com/allanorabaasa-hash/scalper"
-#property version   "19.43"
+#property version   "19.44"
 #property description "Market structure only (no indicators), all on M1: break of structure / shift detection, live-tick"
 #property description "triggers confirmed by real tick flow when available. One position at a time; counter or continuation after it closes. R:R 1:3, breakeven then stops at TP1/TP2."
 
@@ -858,15 +858,26 @@ void CheckTradeEnd()
 
 // Cross-chart lock: MT5 global variables are shared by every chart of the terminal, so two charts
 // running this EA on the same symbol cannot both send an order on the same tick.
-string LockKey() { return "XSLOCK_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(InpMagic) + "_" + _Symbol; }
+// Account-wide: one lock per account and magic, so the one trade at a time holds across all charts.
+string LockKey() { return "XSLOCK_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(InpMagic); }
 
-// true when an order of this EA is pending on this symbol, or another chart sent one in the last 60 s
+// Positions of this EA on ANY symbol (the one-trade-at-a-time rule is account-wide)
+int CountAccountOurs()
+  {
+   int n = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+      if(PositionGetTicket(i) != 0 && PositionGetInteger(POSITION_MAGIC) == InpMagic)
+         n++;
+   return n;
+  }
+
+// true when an order of this EA is pending on any symbol, or another chart sent one in the last 60 s
 bool OrderBusy()
   {
    for(int i = OrdersTotal() - 1; i >= 0; i--)
      {
       ulong t = OrderGetTicket(i);
-      if(t != 0 && OrderGetString(ORDER_SYMBOL) == _Symbol && OrderGetInteger(ORDER_MAGIC) == InpMagic)
+      if(t != 0 && OrderGetInteger(ORDER_MAGIC) == InpMagic)
          return true;
      }
    string key = LockKey();
@@ -878,7 +889,7 @@ bool OrderBusy()
 // are allowed once it has closed.
 bool OpenTrade(const int dir, const double stopPrice, const string why)
   {
-   if(g_tradeOpen || CountOurs() > 0 || OrderBusy())
+   if(g_tradeOpen || CountAccountOurs() > 0 || OrderBusy())
       return false;
    MqlTick tk;
    if(!SymbolInfoTick(_Symbol, tk))
@@ -1259,11 +1270,11 @@ void Engine()
       g_block = g_risk.LockText();
       return;
      }
-   if(CountOurs() > 0 || g_tradeOpen)
+   if(CountAccountOurs() > 0 || g_tradeOpen)
      {
-      g_block = "";
+      g_block = CountOurs() > 0 ? "" : "another chart holds the one trade: waiting";
       FixTradeStops();
-      return;                                     // one trade at a time
+      return;                                     // one trade at a time, across all charts
      }
    // daily target (10% of the day's starting balance): done for the day once reached
    if(TargetReached())

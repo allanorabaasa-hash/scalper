@@ -175,3 +175,15 @@ scripts/                           install, add-account, start/stop MT5, auto-st
   to TP1, stop to TP2.
 - The partial split into TP1/TP2/TP3 tranches is gone with the batches, so partial profit-taking
   now happens only through the stop moves.
+
+## v19.44: several charts, one trade across all of them
+
+- Attach the EA to one chart per symbol you want (for example XAUUSDm and BTCUSDm). Each chart
+  scans its own symbol with the same rules, and all use the same magic number.
+- The one-trade rule now holds across all charts: while a position of this EA is open on any
+  symbol, the other charts wait. The first valid setup takes the trade (first come, not the
+  best-ranked one).
+- Use the same lot size on each chart only if you're happy with the different contract sizes;
+  gold and bitcoin move by very different amounts per lot.
+- Not done yet: ranking the setups across symbols and picking the strongest one. That needs one
+  controller reading all symbols, which is a larger change.
