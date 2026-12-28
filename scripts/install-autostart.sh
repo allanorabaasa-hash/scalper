@@ -5,10 +5,10 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DESKTOP="$HOME/.config/autostart/xauscalper.desktop"
+DESKTOP="$HOME/.config/autostart/scanner-autostart.desktop"
 
 if [ "${1:-}" = "--remove" ]; then
-  rm -f "$DESKTOP"
+  rm -f "$DESKTOP" "$HOME/.config/autostart/xauscalper.desktop"
   pkill -f "scalper/scripts/autostart.sh" 2>/dev/null || true
   echo "Autostart removed."
   exit 0
@@ -19,7 +19,7 @@ mkdir -p "$(dirname "$DESKTOP")"
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
-Name=XAUScalper autostart
+Name=XScanner autostart
 Comment=Start MetaTrader 5 when the internet is available and keep it running
 Exec=$REPO_DIR/scripts/autostart.sh
 X-GNOME-Autostart-enabled=true

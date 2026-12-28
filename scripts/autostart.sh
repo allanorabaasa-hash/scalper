@@ -6,7 +6,7 @@
 #  3. every 60 s: if any terminal is not running and the internet is up, starts it again
 # The EA itself (input "Auto-start") begins trading once MT5 is connected.
 #
-# Runs at login via ~/.config/autostart/xauscalper.desktop (scripts/install-autostart.sh).
+# Runs at login via ~/.config/autostart/scanner-autostart.desktop (scripts/install-autostart.sh).
 # Log: ~/scalper/autostart.log
 set -uo pipefail
 
@@ -24,7 +24,7 @@ online() {
 
 
 # Only one watchdog at a time
-exec 9>"/tmp/xauscalper-autostart.lock"
+exec 9>"/tmp/scanner-autostart.lock"
 if ! flock -n 9; then
   echo "autostart.sh is already running"
   exit 0
@@ -37,8 +37,8 @@ sleep 20   # let the desktop and network manager settle after login
 preflight() {
   local mt5_dir="$HOME/.mt5/drive_c"
   local ex5_ok=0 total=0
-  for expert in "$mt5_dir/Program Files/MetaTrader 5/MQL5/Experts/XAUScalper.ex5" \
-                "$mt5_dir"/MT5/Acc*/MQL5/Experts/XAUScalper.ex5; do
+  for expert in "$mt5_dir/Program Files/MetaTrader 5/MQL5/Experts/XScanner.ex5" \
+                "$mt5_dir"/MT5/Acc*/MQL5/Experts/XScanner.ex5; do
     [ -f "$expert" ] || continue
     total=$((total+1)); ex5_ok=$((ex5_ok+1))
   done

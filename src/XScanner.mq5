@@ -47,6 +47,7 @@ input string          InpComment        = "XScan";
 
 #define MAXSYM 40
 #define LOOKN  400
+#define PANEL_PREFIX "XS_P_"
 
 //--- per-symbol state
 string   g_sym[MAXSYM];
@@ -619,16 +620,36 @@ void Engine()
       TryOpen(best);
   }
 
+// One label on the chart. Chart objects stay on this chart when the window is redrawn.
+void PanelLine(const int idx, const string text, const color clr)
+  {
+   string name = PANEL_PREFIX + IntegerToString(idx);
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_LABEL, 0, 0, 0);
+      ObjectSetInteger(0, name, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, name, OBJPROP_XDISTANCE, 10);
+      ObjectSetInteger(0, name, OBJPROP_YDISTANCE, 24 + idx * 15);
+      ObjectSetString(0, name, OBJPROP_FONT, "Consolas");
+      ObjectSetInteger(0, name, OBJPROP_FONTSIZE, 9);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+     }
+   ObjectSetString(0, name, OBJPROP_TEXT, text);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+  }
+
 void ShowStatus()
   {
-   string s = StringFormat("XScanner v1.01 | %d pairs | open %d | day P/L %.2f / target %.2f\n",
-                           g_nsym, CountOpen(), DayPL(), g_dayBal * InpDailyTargetPct / 100.0);
+   PanelLine(0, StringFormat("XScanner v1.01 | %d pairs | open %d", g_nsym, CountOpen()), clrWhite);
+   PanelLine(1, StringFormat("day P/L %.2f  target %.2f", DayPL(), g_dayBal * InpDailyTargetPct / 100.0), clrSilver);
    for(int i = 0; i < g_nsym; i++)
      {
-      string dirText = g_setupDir[i] > 0 ? "BUY setup" : (g_setupDir[i] < 0 ? "SELL setup" : "");
-      s += StringFormat("%-10s %s %s\n", g_sym[i], dirText, g_why[i]);
+      string dirText = g_setupDir[i] > 0 ? "BUY " : (g_setupDir[i] < 0 ? "SELL" : "    ");
+      color  clr     = g_setupDir[i] > 0 ? clrLimeGreen : (g_setupDir[i] < 0 ? clrTomato : clrGray);
+      PanelLine(2 + i, StringFormat("%-10s %s %s", g_sym[i], dirText, g_why[i]), clr);
      }
-   Comment(s);
+   ChartRedraw(0);
    WriteStatusFile();
   }
 
@@ -703,7 +724,8 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
-   Comment("");
+   ObjectsDeleteAll(0, PANEL_PREFIX);
+   ChartRedraw(0);
   }
 
 void OnTimer()

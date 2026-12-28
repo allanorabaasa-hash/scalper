@@ -39,6 +39,6 @@ echo "Installing the EA into the new terminal ..."
 
 echo "Opening Acc$N. In it:"
 echo "  1. File -> Login to Trade Account -> log in to the account for this terminal"
-echo "  2. open the chart (XAUUSDm or BTCUSDm), attach XAUScalper, choose its Mode and Lot size"
+echo "  2. open any chart, attach XScanner (it scans all pairs in its InpSymbols list)"
 echo "  3. turn on Algo Trading"
 "$WINE" "$DEST/terminal64.exe" /portable >/dev/null 2>&1 &
