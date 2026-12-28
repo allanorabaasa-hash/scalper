@@ -4,7 +4,7 @@
 //| on closed candles and takes the best-ranked pullback setup.       |
 //+------------------------------------------------------------------+
 #property copyright "Allan"
-#property version   "1.00"
+#property version   "1.01"
 #property description "Scans many pairs on closed M1 candles with the XAUScalper pullback rules."
 #property description "Takes the best-ranked setup. One trade at a time across all pairs. Attach to ONE chart only."
 
@@ -357,6 +357,12 @@ bool StopImproves(const int dir, const double want, const double cur, const doub
    return dir > 0 ? (want > cur + tick) : (want < cur - tick);
   }
 
+// Lock shared by every copy of XScanner on this account (login + magic, no symbol)
+string LockKey()
+  {
+   return StringFormat("XSLOCK_%I64d_%d", AccountInfoInteger(ACCOUNT_LOGIN), InpMagic);
+  }
+
 // Count of our open positions (any symbol)
 int CountOpen()
   {
@@ -429,11 +435,21 @@ bool TryOpen(const int i)
    stop      = NormalizeDouble(stop, digits);
    string cm = InpComment + " " + sym;
 
+   // account-wide lock: another copy of XScanner (another chart or terminal) may be sending right now
+   string lk = LockKey();
+   if(GlobalVariableCheck(lk) && TimeCurrent() - (datetime)GlobalVariableGet(lk) < 60)
+     {
+      g_why[i] = "another chart is sending the one trade: waiting";
+      return false;
+     }
+   GlobalVariableSet(lk, (double)TimeCurrent());
+
    g_trade.SetExpertMagicNumber(InpMagic);
    g_trade.SetDeviationInPoints(InpSlippage);
    bool ok = dir > 0 ? g_trade.Buy(lot, sym, 0, stop, tp, cm) : g_trade.Sell(lot, sym, 0, stop, tp, cm);
    if(!ok)
      {
+      GlobalVariableDel(lk);
       g_why[i] = "order failed: " + IntegerToString((int)g_trade.ResultRetcode());
       return false;
      }
@@ -605,7 +621,7 @@ void Engine()
 
 void ShowStatus()
   {
-   string s = StringFormat("XScanner v1.00 | %d pairs | open %d | day P/L %.2f / target %.2f\n",
+   string s = StringFormat("XScanner v1.01 | %d pairs | open %d | day P/L %.2f / target %.2f\n",
                            g_nsym, CountOpen(), DayPL(), g_dayBal * InpDailyTargetPct / 100.0);
    for(int i = 0; i < g_nsym; i++)
      {
@@ -613,6 +629,28 @@ void ShowStatus()
       s += StringFormat("%-10s %s %s\n", g_sym[i], dirText, g_why[i]);
      }
    Comment(s);
+   WriteStatusFile();
+  }
+
+// Writes the state to MQL5/Files/XScanner_status.json for the local dashboard (read only, no account data)
+void WriteStatusFile()
+  {
+   int h = FileOpen("XScanner_status.json", FILE_WRITE | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE)
+      return;
+   string j = StringFormat("{\"time\":\"%s\",\"open\":%d,\"dayPL\":%.2f,\"dayTarget\":%.2f,\"pairs\":[",
+                           TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS), CountOpen(), DayPL(),
+                           g_dayBal * InpDailyTargetPct / 100.0);
+   for(int i = 0; i < g_nsym; i++)
+     {
+      if(i > 0)
+         j += ",";
+      j += StringFormat("{\"symbol\":\"%s\",\"direction\":%d,\"score\":%.2f,\"status\":\"%s\"}",
+                        g_sym[i], g_setupDir[i], g_setupScore[i], g_why[i]);
+     }
+   j += "]}";
+   FileWriteString(h, j);
+   FileClose(h);
   }
 
 int OnInit()

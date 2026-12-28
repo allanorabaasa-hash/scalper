@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>XScanner dashboard</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #e6e6e6; margin: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #888; font-size: 13px; margin-bottom: 16px; }
+  .cards { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .card { background: #1c1c1c; border: 1px solid #2a2a2a; border-radius: 8px; padding: 12px 16px; min-width: 150px; }
+  .label { color: #888; font-size: 12px; }
+  .value { font-size: 20px; margin-top: 4px; }
+  table { border-collapse: collapse; width: 100%; background: #1c1c1c; border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #2a2a2a; font-size: 14px; }
+  th { color: #888; font-weight: 500; font-size: 12px; }
+  .buy { color: #4ade80; }
+  .sell { color: #f87171; }
+  .none { color: #666; }
+  .error { color: #f59e0b; margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>XScanner</h1>
+<div class="sub" id="updated">waiting for status file…</div>
+<div class="cards">
+  <div class="card"><div class="label">Open trades</div><div class="value" id="open">–</div></div>
+  <div class="card"><div class="label">Day P/L</div><div class="value" id="dayPL">–</div></div>
+  <div class="card"><div class="label">Day target</div><div class="value" id="dayTarget">–</div></div>
+</div>
+<table>
+  <thead><tr><th>Pair</th><th>Setup</th><th>Score</th><th>Status</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<div class="error" id="error"></div>
+<script>
+const dirText = d => d > 0 ? ['BUY', 'buy'] : d < 0 ? ['SELL', 'sell'] : ['–', 'none'];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function refresh() {
+  const err = document.getElementById('error');
+  try {
+    const r = await fetch('/api/status', { cache: 'no-store' });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+    err.textContent = '';
+    document.getElementById('updated').textContent = 'last EA update: ' + data.time;
+    document.getElementById('open').textContent = data.open;
+    document.getElementById('dayPL').textContent = Number(data.dayPL).toFixed(2);
+    document.getElementById('dayTarget').textContent = Number(data.dayTarget).toFixed(2);
+    document.getElementById('rows').innerHTML = data.pairs.map(p => {
+      const [t, cls] = dirText(p.direction);
+      return `<tr><td>${esc(p.symbol)}</td><td class="${cls}">${t}</td><td>${Number(p.score).toFixed(2)}</td><td>${esc(p.status)}</td></tr>`;
+    }).join('');
+  } catch (e) {
+    err.textContent = 'Not reading the EA yet: ' + e.message + '. Is XScanner attached and running?';
+  }
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
