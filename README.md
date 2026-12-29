@@ -14,7 +14,7 @@ Runs on Kali Linux under Wine.
 - Exits: breakeven, then TP1, then TP2 stop moves; TP3 at `InpTP3R` R on the broker's server.
 - Daily target: `InpDailyTargetPct` of the start-of-day balance, counted on this EA's trades only.
 - The score is built in, not tested on history. Ranking by backtest results is not done yet.
-- Not done yet: news filter, tick-flow confirmation.
+- No cap on open trades: each one risks InpRiskPct, so several open at once can add up. Not done yet: news filter, tick-flow confirmation.
 
 ## Install
 

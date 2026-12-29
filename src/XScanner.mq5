@@ -1,12 +1,12 @@
 //+------------------------------------------------------------------+
-//| XScanner.mq5 - multi-pair pullback scanner. ONE trade at a time.  |
+//| XScanner.mq5 - multi-pair pullback scanner. Every armed setup trades. |
 //| Attach ONE copy to ONE chart. It scans every symbol in InpSymbols |
 //| on closed candles and takes the best-ranked pullback setup.       |
 //+------------------------------------------------------------------+
 #property copyright "Allan"
-#property version   "1.01"
+#property version   "1.02"
 #property description "Scans many pairs on closed M1 candles with the XAUScalper pullback rules."
-#property description "Takes the best-ranked setup. One trade at a time across all pairs. Attach to ONE chart only."
+#property description "Takes every armed setup, best-ranked first. Attach to ONE chart per account."
 
 #include <Trade\Trade.mqh>
 
@@ -438,9 +438,10 @@ bool TryOpen(const int i)
 
    // account-wide lock: another copy of XScanner (another chart or terminal) may be sending right now
    string lk = LockKey();
-   if(GlobalVariableCheck(lk) && TimeCurrent() - (datetime)GlobalVariableGet(lk) < 60)
+   // held only while this order is being sent (a few seconds at most)
+   if(GlobalVariableCheck(lk) && TimeCurrent() - (datetime)GlobalVariableGet(lk) < 5)
      {
-      g_why[i] = "another chart is sending the one trade: waiting";
+      g_why[i] = "another chart is sending an order: waiting";
       return false;
      }
    GlobalVariableSet(lk, (double)TimeCurrent());
@@ -448,9 +449,9 @@ bool TryOpen(const int i)
    g_trade.SetExpertMagicNumber(InpMagic);
    g_trade.SetDeviationInPoints(InpSlippage);
    bool ok = dir > 0 ? g_trade.Buy(lot, sym, 0, stop, tp, cm) : g_trade.Sell(lot, sym, 0, stop, tp, cm);
+   GlobalVariableDel(lk);
    if(!ok)
      {
-      GlobalVariableDel(lk);
       g_why[i] = "order failed: " + IntegerToString((int)g_trade.ResultRetcode());
       return false;
      }
@@ -599,25 +600,30 @@ void Engine()
       ReadSymbol(i);
      }
 
-   if(CountOpen() > 0)
-      return;                                     // one trade at a time, across all pairs
-
-   double target = g_dayBal * InpDailyTargetPct / 100.0;
-   bool   reached = InpDailyTargetPct > 0 && g_dayBal > 0 && DayPL() >= target;
-   if(reached)
-      return;
-
-   // best-ranked armed setup
-   int    best = -1;
-   double bestScore = -1;
+   // every armed setup is tried, best-ranked first; the daily target is checked before each order
+   bool tried[MAXSYM];
    for(int i = 0; i < g_nsym; i++)
-      if(g_setupDir[i] != 0 && g_setupScore[i] >= InpMinScore && g_setupScore[i] > bestScore)
-        {
-         best = i;
-         bestScore = g_setupScore[i];
-        }
-   if(best >= 0)
+      tried[i] = false;
+   while(true)
+     {
+      double target  = g_dayBal * InpDailyTargetPct / 100.0;
+      bool   reached = InpDailyTargetPct > 0 && g_dayBal > 0 && DayPL() >= target;
+      if(reached)
+         return;
+
+      int    best = -1;
+      double bestScore = -1;
+      for(int i = 0; i < g_nsym; i++)
+         if(!tried[i] && g_setupDir[i] != 0 && g_setupScore[i] >= InpMinScore && g_setupScore[i] > bestScore)
+           {
+            best = i;
+            bestScore = g_setupScore[i];
+           }
+      if(best < 0)
+         return;
+      tried[best] = true;
       TryOpen(best);
+     }
   }
 
 // One label on the chart. Chart objects stay on this chart when the window is redrawn.
@@ -641,7 +647,7 @@ void PanelLine(const int idx, const string text, const color clr)
 
 void ShowStatus()
   {
-   PanelLine(0, StringFormat("XScanner v1.01 | %d pairs | open %d", g_nsym, CountOpen()), clrWhite);
+   PanelLine(0, StringFormat("XScanner v1.02 | %d pairs | open %d", g_nsym, CountOpen()), clrWhite);
    PanelLine(1, StringFormat("day P/L %.2f  target %.2f", DayPL(), g_dayBal * InpDailyTargetPct / 100.0), clrSilver);
    for(int i = 0; i < g_nsym; i++)
      {
