@@ -11,7 +11,7 @@
 #include <Trade\Trade.mqh>
 
 input group "Markets"
-input string          InpSymbols        = "XAUUSDm,BTCUSDm,EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,USDCADm,NZDUSDm,USDCHFm,ETHUSDm,LTCUSDm,XRPUSDm";
+input string          InpSymbols        = "BTCUSDm,EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,USDCADm,NZDUSDm,USDCHFm,ETHUSDm,LTCUSDm,XRPUSDm";
 input ENUM_TIMEFRAMES InpTF             = PERIOD_M1;
 input int             InpScanSec        = 1;       // how often the EA checks for new candles and exits
 
@@ -692,6 +692,12 @@ int OnInit()
       StringTrimRight(sym);
       if(sym == "")
          continue;
+      // gold is never traded by this EA, even if an old saved input list still names it
+      if(StringFind(sym, "XAU") == 0)
+        {
+         Print("XScanner: skipped ", sym, " (gold is not traded by this EA)");
+         continue;
+        }
       if(!SymbolSelect(sym, true))
         {
          Print("XScanner: symbol not available on this broker: ", sym);

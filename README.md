@@ -6,7 +6,7 @@ Runs on Kali Linux under Wine.
 
 ## What it does
 
-- Scans every symbol in `InpSymbols` (12 by default: XAUUSDm, BTCUSDm, EURUSDm, GBPUSDm, USDJPYm, AUDUSDm,
+- Scans every symbol in `InpSymbols`. Gold (XAU) symbols are skipped in code.
   USDCADm, NZDUSDm, USDCHFm, ETHUSDm, LTCUSDm, XRPUSDm).
 - Arms a setup when price pulls back into the zone and turns; ignores spike candles and moves that are too small.
 - Ranks setups by a score (0 to 1) from the turn candle's strength and the size of the impulse. `InpMinScore` is the minimum.
