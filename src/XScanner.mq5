@@ -18,6 +18,8 @@ input int             InpScanSec        = 1;       // how often the EA checks fo
 input group "Structure and pullback (same rules as XAUScalper)"
 input int             InpSwingBars      = 3;
 input double          InpPullbackPct    = 38;
+input int             InpStrategy       = 0;       // 0 = pullback, 1 = deep pullback (InpDeepPct), 2 = breakout retest
+input double          InpDeepPct        = 61.8;    // strategy 1 only: how deep the pullback must reach
 input int             InpEntryWindow    = 3;       // candles a setup stays armed
 input int             InpMinMoveCandles = 4;
 input int             InpRangeLookback  = 60;
@@ -269,24 +271,49 @@ bool ReadSymbol(const int i)
       g_why[i] = side + ": move too small (range)";
       return false;
      }
-   double zone = X - (X - P) * InpPullbackPct / 100.0;
-   if(d * (PB - zone) > 0)
+   double pct  = (InpStrategy == 1) ? InpDeepPct : InpPullbackPct;
+   double zone = X - (X - P) * pct / 100.0;
+   if(InpStrategy == 2)
      {
-      g_why[i] = StringFormat("%s: waiting for pullback to %s", side, DoubleToString(zone, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)));
-      return false;
+      // breakout retest: a fresh break of structure, price comes back to the broken level and turns
+      if(!st.breakShift || ba > InpEntryWindow + 5 || st.breakLevel <= 0)
+        {
+         g_why[i] = side + ": no fresh break to retest";
+         return false;
+        }
+      double lvl = st.breakLevel;
+      double zb  = lvl + d * 0.5 * avg;
+      bool   back = d > 0 ? MathMin(r[1].low, r[2].low) <= zb : MathMax(r[1].high, r[2].high) >= zb;
+      bool   turnB = d > 0 ? (r[1].close > r[1].open && r[1].close > r[2].high && back && r[1].close > lvl)
+                           : (r[1].close < r[1].open && r[1].close < r[2].low && back && r[1].close < lvl);
+      if(!turnB)
+        {
+         g_why[i] = side + ": waiting for a retest of the broken level";
+         return false;
+        }
+      PB   = lvl;     // the stop sits beyond the broken level
+      zone = zb;
      }
-   if(d * (PB - P) <= 0)
+   else
      {
-      g_why[i] = side + ": pullback went through the protective swing";
-      return false;
-     }
-   // the turn: a candle in the trend's direction closing beyond the previous candle, from the zone
-   bool turn = d > 0 ? (r[1].close > r[1].open && r[1].close > r[2].high && MathMin(r[1].low, r[2].low) <= zone)
-                     : (r[1].close < r[1].open && r[1].close < r[2].low && MathMax(r[1].high, r[2].high) >= zone);
-   if(!turn)
-     {
-      g_why[i] = side + ": in the pullback zone, waiting for the reversal candle";
-      return false;
+      if(d * (PB - zone) > 0)
+        {
+         g_why[i] = StringFormat("%s: waiting for pullback to %s", side, DoubleToString(zone, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)));
+         return false;
+        }
+      if(d * (PB - P) <= 0)
+        {
+         g_why[i] = side + ": pullback went through the protective swing";
+         return false;
+        }
+      // the turn: a candle in the trend's direction closing beyond the previous candle, from the zone
+      bool turn = d > 0 ? (r[1].close > r[1].open && r[1].close > r[2].high && MathMin(r[1].low, r[2].low) <= zone)
+                        : (r[1].close < r[1].open && r[1].close < r[2].low && MathMax(r[1].high, r[2].high) >= zone);
+      if(!turn)
+        {
+         g_why[i] = side + ": in the pullback zone, waiting for the reversal candle";
+         return false;
+        }
      }
    if(PB == g_lastTraded[i])
      {
@@ -434,7 +461,7 @@ bool TryOpen(const int i)
      }
    double tp = NormalizeDouble(entry + dir * InpTP3R * dist, digits);
    stop      = NormalizeDouble(stop, digits);
-   string cm = InpComment + " " + sym;
+   string cm = InpComment + " S" + IntegerToString(InpStrategy) + " " + sym;
 
    // account-wide lock: another copy of XScanner (another chart or terminal) may be sending right now
    string lk = LockKey();

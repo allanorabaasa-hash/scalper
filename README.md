@@ -66,3 +66,12 @@ terminal, and restarts any that close. Log: `autostart.log`. Remove with `./scri
 - `dashboard/`: local status page and its server.
 - `scripts/`: install, account and startup scripts.
 - `rust/scalper-core/`: pure trading math (level, stop and target calculations) with tests. Not connected to the EA yet.
+
+## Setup strategies (input `InpStrategy`)
+
+- `0` pullback (default): pullback to `InpPullbackPct` of the impulse, then a turn candle.
+- `1` deep pullback: same, but the pullback must reach `InpDeepPct` (61.8 by default).
+- `2` breakout retest: a fresh break of structure, a return to the broken level, then a turn candle.
+
+Strategies 1 and 2 have not been tested. Compare them on demo, or in the Strategy Tester on one symbol, before
+using them. Each trade's comment carries its strategy (`S0`, `S1`, `S2`).
