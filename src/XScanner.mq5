@@ -4,7 +4,7 @@
 //| on closed candles and takes the best-ranked pullback setup.       |
 //+------------------------------------------------------------------+
 #property copyright "Allan"
-#property version   "1.02"
+#property version   "1.03"
 #property description "Scans many pairs on closed M1 candles with the XAUScalper pullback rules."
 #property description "Takes every armed setup, best-ranked first. Attach to ONE chart per account."
 
@@ -676,7 +676,7 @@ void PanelLine(const int idx, const string text, const color clr)
 
 void ShowStatus()
   {
-   PanelLine(0, StringFormat("XScanner v1.02 | %d pairs | open %d", g_nsym, CountOpen()), clrWhite);
+   PanelLine(0, StringFormat("XScanner v1.03 | %d pairs | open %d", g_nsym, CountOpen()), clrWhite);
    PanelLine(1, StringFormat("day P/L %.2f  target %.2f", DayPL(), g_dayBal * InpDailyTargetPct / 100.0), clrSilver);
    for(int i = 0; i < g_nsym; i++)
      {
