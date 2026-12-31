@@ -29,6 +29,8 @@ input int             InpSpikeCooldown  = 30;
 input group "Ranking and risk"
 input double          InpMinScore       = 0.5;     // 0..1 setup score needed to trade
 input double          InpRiskPct        = 1.0;     // money risked per trade, % of balance
+input double          InpStopBufferCandles = 1.5;  // stop sits this many average candles beyond the pullback extreme (was 0.5)
+input double          InpStopFloorPct   = 0.02;  // ...but never closer than this % of price
 input double          InpMinStopPct     = 0.03;    // stop distance limits, % of price
 input double          InpMaxStopPct     = 0.80;
 input double          InpMaxSpreadPct   = 25;      // spread at most this % of the stop
@@ -424,7 +426,7 @@ bool TryOpen(const int i)
    double entry  = dir > 0 ? tk.ask : tk.bid;
    double spread = tk.ask - tk.bid;
    int    digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   double buffer = spread + MathMax(0.5 * g_setupAvg[i], entry * 0.0002);
+   double buffer = spread + MathMax(InpStopBufferCandles * g_setupAvg[i], entry * InpStopFloorPct / 100.0);
    double stop   = NormalizeDouble(g_setupLevel[i] - dir * buffer, digits);
    double dist   = dir * (entry - stop);
    if(dist <= 0)

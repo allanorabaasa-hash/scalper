@@ -75,3 +75,10 @@ terminal, and restarts any that close. Log: `autostart.log`. Remove with `./scri
 
 Strategies 1 and 2 have not been tested. Compare them on demo, or in the Strategy Tester on one symbol, before
 using them. Each trade's comment carries its strategy (`S0`, `S1`, `S2`).
+
+## Stop width (inputs `InpStopBufferCandles`, `InpStopFloorPct`)
+
+The stop sits beyond the pullback extreme by the larger of `InpStopBufferCandles` average candles (plus spread)
+and `InpStopFloorPct` of price. The default was 0.5 candles and 0.02%, which put stops very close on M1.
+The default is now 1.5 candles. Test it: a wider stop means a bigger loss per trade, so the lot size shrinks
+automatically to keep `InpRiskPct`. `InpMaxStopPct` (0.80%) still skips setups whose stop is too wide.
